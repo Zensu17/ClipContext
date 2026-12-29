@@ -15,10 +15,16 @@ interface EditorState {
   future: ClipEditPlan[];
   waveform: number[];
   drawingBlur: boolean;
+  playheadMs: number;
+  isPlaying: boolean;
+  previewCuts: boolean;
 
   hydrate: (clipId: string, edits: ClipEditPlan | undefined, durationMs: number) => void;
   setWaveform: (peaks: number[]) => void;
   setDrawingBlur: (active: boolean) => void;
+  setPlayheadMs: (ms: number) => void;
+  setIsPlaying: (playing: boolean) => void;
+  setPreviewCuts: (enabled: boolean) => void;
 
   commitEdits: (next: ClipEditPlan) => void;
   undo: () => ClipEditPlan | null;
@@ -56,6 +62,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   future: [],
   waveform: [],
   drawingBlur: false,
+  playheadMs: 0,
+  isPlaying: false,
+  previewCuts: true,
 
   hydrate: (clipId, edits, durationMs) => {
     set({
@@ -65,11 +74,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       future: [],
       waveform: [],
       drawingBlur: false,
+      playheadMs: 0,
+      isPlaying: false,
     });
   },
 
   setWaveform: (peaks) => set({ waveform: peaks }),
   setDrawingBlur: (active) => set({ drawingBlur: active }),
+  setPlayheadMs: (ms) => set({ playheadMs: ms }),
+  setIsPlaying: (playing) => set({ isPlaying: playing }),
+  setPreviewCuts: (enabled) => set({ previewCuts: enabled }),
 
   commitEdits: (next) => {
     const { edits, past } = get();

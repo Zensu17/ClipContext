@@ -1,11 +1,28 @@
-import { Eye, EyeOff, GripHorizontal, ShieldAlert } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  GripHorizontal,
+  Maximize2,
+  Pause,
+  Play,
+  RotateCcw,
+  RotateCw,
+  Scissors,
+  ShieldAlert,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { formatDuration, formatTimestamp } from "../lib/format";
 import {
   getPresetMeta,
   resolveSegmentWords,
   splitBalancedWordLines,
 } from "../lib/subtitlePresets";
+import { useEditorStore } from "../store/useEditorStore";
 import type {
   BlurRegion,
   ClipEditPlan,
@@ -17,14 +34,14 @@ interface VideoStageProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
   videoUrl: string | null;
   durationMs: number;
-  currentTimeMs: number;
   segments: TranscriptSegment[];
   subtitleStyle: SubtitleStyle;
   edits: ClipEditPlan;
   drawingBlur: boolean;
+  reducedEffects: boolean;
   replayNonce: number;
-  onTimeUpdateMs: (ms: number) => void;
   onMarginVChange: (marginV: number) => void;
+  onSpeedChange: (speed: number) => void;
   onAddBlurRegion: (region: BlurRegion) => void;
   onFinishDrawingBlur: () => void;
 }
@@ -35,24 +52,49 @@ const SAMPLE_PREVIEW_SEG: TranscriptSegment = {
   text: "Halo dunia, ini contoh animasi subtitle di ClipContext",
 };
 
+const SPEED_STEPS = [0.75, 1, 1.25, 1.5, 2];
+
+function findActiveSegment(
+  segments: TranscriptSegment[],
+  ms: number,
+): TranscriptSegment | null {
+  for (let i = 0; i < segments.length; i += 1) {
+    const s = segments[i];
+    if (ms >= s.start_ms && ms <= s.end_ms && s.text.trim().length > 0) {
+      return s;
+    }
+  }
+  return null;
+}
+
 export function VideoStage({
   videoRef,
   videoUrl,
   durationMs,
-  currentTimeMs,
   segments,
   subtitleStyle,
   edits,
   drawingBlur,
+  reducedEffects,
   replayNonce,
-  onTimeUpdateMs,
   onMarginVChange,
+  onSpeedChange,
   onAddBlurRegion,
   onFinishDrawingBlur,
 }: VideoStageProps) {
+  const outerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+
+  const playheadMs = useEditorStore((s) => s.playheadMs);
+  const isPlaying = useEditorStore((s) => s.isPlaying);
+  const previewCuts = useEditorStore((s) => s.previewCuts);
+  const setPlayheadMs = useEditorStore((s) => s.setPlayheadMs);
+  const setIsPlaying = useEditorStore((s) => s.setIsPlaying);
+  const setPreviewCuts = useEditorStore((s) => s.setPreviewCuts);
+
   const [previewEnabled, setPreviewEnabled] = useState(true);
-  const [isPlaying, setIsPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(1);
   const [replayTimeMs, setReplayTimeMs] = useState<number | null>(null);
   const [draggingSub, setDraggingSub] = useState(false);
   const dragSubRef = useRef<{ y: number; marginV: number } | null>(null);
@@ -62,34 +104,72 @@ export function VideoStage({
     null,
   );
 
-  // Sync preview video playback speed with edit plan.
+  // Sync preview video playback speed and volume with edit plan / controls.
   useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.playbackRate = Math.max(0.5, Math.min(4, edits.speed || 1));
-    }
+    const el = videoRef.current;
+    if (!el) return;
+    el.playbackRate = Math.max(0.5, Math.min(4, edits.speed || 1));
   }, [edits.speed, videoRef]);
 
-  // Smooth 60fps playhead loop only while video is playing.
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = muted;
+    el.volume = Math.max(0, Math.min(1, volume));
+  }, [muted, volume, videoRef]);
+
+  // Smooth 60fps playhead loop ONLY while playing, with live cut-skipping.
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
+
     const tick = () => {
       const el = videoRef.current;
       if (el) {
-        onTimeUpdateMs(Math.round(el.currentTime * 1000));
+        const ms = Math.round(el.currentTime * 1000);
+        const state = useEditorStore.getState();
+        const ranges = state.edits.keep_ranges;
+
+        if (state.previewCuts && ranges.length > 0) {
+          const sorted = [...ranges].sort((a, b) => a.start_ms - b.start_ms);
+          const inside = sorted.some((r) => ms >= r.start_ms - 20 && ms <= r.end_ms + 20);
+          if (!inside) {
+            const next = sorted.find((r) => r.start_ms > ms);
+            if (next) {
+              el.currentTime = next.start_ms / 1000;
+              setPlayheadMs(next.start_ms);
+              rafId = window.requestAnimationFrame(tick);
+              return;
+            }
+            const last = sorted[sorted.length - 1];
+            el.pause();
+            el.currentTime = last.end_ms / 1000;
+            setPlayheadMs(last.end_ms);
+            setIsPlaying(false);
+            return;
+          }
+        }
+        setPlayheadMs(ms);
       }
       rafId = window.requestAnimationFrame(tick);
     };
+
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, onTimeUpdateMs, videoRef]);
+  }, [isPlaying, setIsPlaying, setPlayheadMs, videoRef]);
+
+  // Clear replay preview when playback starts or user scrubs externally.
+  useEffect(() => {
+    if (isPlaying && replayTimeMs !== null) {
+      setReplayTimeMs(null);
+    }
+  }, [isPlaying, replayTimeMs]);
 
   useEffect(() => {
     if (replayNonce <= 0 || isPlaying) return;
+    const currentMs = useEditorStore.getState().playheadMs;
     const targetSeg =
-      segments.find((s) => currentTimeMs >= s.start_ms && currentTimeMs <= s.end_ms) ??
-      segments[0] ??
-      SAMPLE_PREVIEW_SEG;
+      findActiveSegment(segments, currentMs) ?? segments[0] ?? SAMPLE_PREVIEW_SEG;
     const segDur = Math.max(1200, Math.min(3200, targetSeg.end_ms - targetSeg.start_ms));
     const started = performance.now();
     let rafId = 0;
@@ -108,16 +188,11 @@ export function VideoStage({
     return () => window.cancelAnimationFrame(rafId);
   }, [replayNonce]);
 
-  const effectiveTimeMs = replayTimeMs !== null && !isPlaying ? replayTimeMs : currentTimeMs;
+  const effectiveTimeMs = replayTimeMs !== null && !isPlaying ? replayTimeMs : playheadMs;
 
   const activeSegment = useMemo(() => {
     if (!previewEnabled) return null;
-    const hit = segments.find(
-      (s) =>
-        effectiveTimeMs >= s.start_ms &&
-        effectiveTimeMs <= s.end_ms &&
-        s.text.trim().length > 0,
-    );
+    const hit = findActiveSegment(segments, effectiveTimeMs);
     if (hit) return hit;
     if (replayTimeMs !== null && !isPlaying) {
       return segments[0] ?? SAMPLE_PREVIEW_SEG;
@@ -146,12 +221,19 @@ export function VideoStage({
   }, [subtitleStyle.margin_v, subtitleStyle.position]);
 
   const boxStyle = useMemo<React.CSSProperties>(() => {
+    const isVertical = edits.aspect_ratio === "9:16" || edits.aspect_ratio === "4:5";
     const fontScale =
       subtitleStyle.font_size === "sm"
-        ? "clamp(11px, 1.55vw, 15px)"
+        ? isVertical
+          ? "clamp(10px, 1.3vw, 13px)"
+          : "clamp(11px, 1.55vw, 15px)"
         : subtitleStyle.font_size === "lg"
-          ? "clamp(14px, 2.15vw, 22px)"
-          : "clamp(12px, 1.85vw, 18px)";
+          ? isVertical
+            ? "clamp(12px, 1.7vw, 17px)"
+            : "clamp(14px, 2.15vw, 22px)"
+          : isVertical
+            ? "clamp(11px, 1.45vw, 15px)"
+            : "clamp(12px, 1.85vw, 18px)";
     const isBox = presetMeta.backgroundCss !== "transparent";
 
     return {
@@ -165,7 +247,7 @@ export function VideoStage({
       padding: isBox ? "5px 14px" : "2px 8px",
       borderRadius: isBox ? "7px" : "0px",
     };
-  }, [presetMeta, subtitleStyle]);
+  }, [edits.aspect_ratio, presetMeta, subtitleStyle]);
 
   const motionProps = useMemo(() => {
     const ease: [number, number, number, number] = [0.23, 1, 0.32, 1];
@@ -175,35 +257,79 @@ export function VideoStage({
           initial: { opacity: 0 },
           animate: { opacity: 1 },
           exit: { opacity: 0 },
-          transition: { duration: 0.16, ease },
+          transition: { duration: 0.12, ease },
         };
       case "pop":
         return {
-          initial: { opacity: 0, scale: 0.84 },
+          initial: { opacity: 0, scale: 0.88 },
           animate: { opacity: 1, scale: 1 },
-          exit: { opacity: 0, scale: 0.94 },
-          transition: { type: "spring" as const, duration: 0.28, bounce: 0.28 },
+          exit: { opacity: 0, scale: 0.96 },
+          transition: { type: "spring" as const, duration: 0.24, bounce: 0.24 },
         };
       case "slide_up":
         return {
-          initial: { opacity: 0, y: subtitleStyle.position === "top" ? -14 : 14 },
+          initial: { opacity: 0, y: subtitleStyle.position === "top" ? -12 : 12 },
           animate: { opacity: 1, y: 0 },
-          exit: { opacity: 0, y: subtitleStyle.position === "top" ? -8 : 8 },
-          transition: { duration: 0.2, ease },
+          exit: { opacity: 0, y: subtitleStyle.position === "top" ? -6 : 6 },
+          transition: { duration: 0.16, ease },
         };
       default:
         return {
           initial: { opacity: 1 },
           animate: { opacity: 1 },
           exit: { opacity: 0 },
-          transition: { duration: 0.08 },
+          transition: { duration: 0.05 },
         };
     }
   }, [subtitleStyle.animation, subtitleStyle.position]);
 
+  const aspectClassStyle = useMemo<React.CSSProperties>(() => {
+    switch (edits.aspect_ratio) {
+      case "9:16":
+        return { aspectRatio: "9 / 16", height: "min(56vh, 500px)", width: "auto", maxWidth: "100%" };
+      case "4:5":
+        return { aspectRatio: "4 / 5", height: "min(56vh, 500px)", width: "auto", maxWidth: "100%" };
+      case "1:1":
+        return { aspectRatio: "1 / 1", height: "min(56vh, 480px)", width: "auto", maxWidth: "100%" };
+      default:
+        return { aspectRatio: "16 / 9", width: "100%", maxHeight: "min(58vh, 540px)" };
+    }
+  }, [edits.aspect_ratio]);
+
+  const togglePlay = () => {
+    const el = videoRef.current;
+    if (!el || drawingBlur) return;
+    setReplayTimeMs(null);
+    if (el.paused) {
+      void el.play().catch(() => undefined);
+    } else {
+      el.pause();
+    }
+  };
+
+  const seekByMs = (deltaMs: number) => {
+    const el = videoRef.current;
+    if (!el) return;
+    setReplayTimeMs(null);
+    const nextMs = Math.max(0, Math.min(durationMs, Math.round(el.currentTime * 1000) + deltaMs));
+    el.currentTime = nextMs / 1000;
+    setPlayheadMs(nextMs);
+  };
+
+  const handleToggleFullscreen = () => {
+    const target = outerRef.current;
+    if (!target) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+    } else {
+      void target.requestFullscreen().catch(() => undefined);
+    }
+  };
+
   const handleSubPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (drawingBlur) return;
     e.preventDefault();
+    e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     setDraggingSub(true);
     dragSubRef.current = { y: e.clientY, marginV: subtitleStyle.margin_v };
@@ -263,8 +389,8 @@ export function VideoStage({
         y_pct: Number(drawRect.y.toFixed(1)),
         w_pct: Number(drawRect.w.toFixed(1)),
         h_pct: Number(drawRect.h.toFixed(1)),
-        start_ms: Math.max(0, currentTimeMs),
-        end_ms: Math.max(currentTimeMs + 1000, durationMs),
+        start_ms: Math.max(0, playheadMs),
+        end_ms: Math.max(playheadMs + 1000, durationMs),
         strength: 12,
       });
     }
@@ -280,27 +406,44 @@ export function VideoStage({
   };
 
   const activeBlurs = edits.blur_regions.filter(
-    (b) => currentTimeMs >= b.start_ms && currentTimeMs <= b.end_ms,
+    (b) => playheadMs >= b.start_ms && playheadMs <= b.end_ms,
   );
 
+  const hasCuts =
+    edits.keep_ranges.length > 1 ||
+    (edits.keep_ranges.length === 1 &&
+      durationMs > 0 &&
+      (edits.keep_ranges[0].start_ms > 200 ||
+        edits.keep_ranges[0].end_ms < durationMs - 200));
+
+  const videoFitClass =
+    edits.aspect_ratio !== "original" && edits.crop_mode === "crop_center"
+      ? "object-cover"
+      : "object-contain";
+
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2" style={{ color: "var(--text-secondary)" }}>
-          {edits.aspect_ratio !== "original" && (
-            <span className="font-mono-readout rounded border px-1.5 py-0.5 text-[11px]" style={{ borderColor: "var(--border-subtle)" }}>
-              Frame: {edits.aspect_ratio} ({edits.crop_mode === "crop_center" ? "crop" : "blur bg"})
+    <div ref={outerRef} data-tour="stage" className="studio-card overflow-hidden">
+      {/* Top status bar */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+        style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-surface)" }}
+      >
+        <div className="flex flex-wrap items-center gap-2" style={{ color: "var(--text-secondary)" }}>
+          {edits.aspect_ratio !== "original" ? (
+            <span
+              className="font-mono-readout rounded border px-1.5 py-0.5 text-[11px]"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              {edits.aspect_ratio} · {edits.crop_mode === "crop_center" ? "crop" : "fit"}
             </span>
+          ) : (
+            <span className="text-[11px]">Preview</span>
           )}
-          {edits.speed !== 1 && (
-            <span className="font-mono-readout rounded border px-1.5 py-0.5 text-[11px]" style={{ borderColor: "var(--border-subtle)" }}>
-              {edits.speed}x
-            </span>
-          )}
+
           {drawingBlur && (
             <span className="flex items-center gap-1 font-medium" style={{ color: "var(--accent)" }}>
               <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-              Drag on video to draw a privacy blur box
+              Drag pada video untuk membuat kotak blur
             </span>
           )}
         </div>
@@ -309,157 +452,317 @@ export function VideoStage({
           type="button"
           onClick={() => setPreviewEnabled((v) => !v)}
           aria-pressed={previewEnabled}
-          className="control-surface flex min-h-[28px] items-center gap-1 px-2.5 text-xs"
+          className="control-surface flex min-h-[26px] items-center gap-1 px-2 text-[11px] font-medium"
         >
           {previewEnabled ? (
             <Eye className="h-3 w-3" aria-hidden="true" />
           ) : (
             <EyeOff className="h-3 w-3" aria-hidden="true" />
           )}
-          {previewEnabled ? "Hide Captions" : "Show Captions"}
+          {previewEnabled ? "Subtitle ON" : "Subtitle OFF"}
         </button>
       </div>
 
+      {/* Cinema framing wrapper so 9:16 / 1:1 / 4:5 preview accurately */}
       <div
-        ref={stageRef}
-        className="relative aspect-video w-full overflow-hidden rounded-[12px] border"
+        className="flex w-full items-center justify-center p-2"
+        style={{ backgroundColor: "var(--bg-stage)" }}
+      >
+        <div
+          ref={stageRef}
+          onClick={togglePlay}
+          className="relative flex cursor-pointer items-center justify-center overflow-hidden rounded-[8px] border"
+          style={{
+            ...aspectClassStyle,
+            backgroundColor: "#060606",
+            borderColor: drawingBlur ? "var(--accent)" : "rgba(255,255,255,0.08)",
+          }}
+        >
+          {videoUrl ? (
+            <video
+              ref={videoRef}
+              src={videoUrl}
+              playsInline
+              tabIndex={-1}
+              preload="metadata"
+              className={`h-full w-full ${videoFitClass}`}
+              width={1280}
+              height={720}
+              onPlay={() => {
+                setReplayTimeMs(null);
+                setIsPlaying(true);
+              }}
+              onPause={() => setIsPlaying(false)}
+              onEnded={() => setIsPlaying(false)}
+              onTimeUpdate={(e) => {
+                if (!isPlaying) {
+                  setPlayheadMs(Math.round(e.currentTarget.currentTime * 1000));
+                }
+              }}
+            />
+          ) : (
+            <div
+              className="flex h-full w-full items-center justify-center p-4 text-center text-sm"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              Playback video aktif di aplikasi desktop Tauri.
+            </div>
+          )}
+
+          {/* Active privacy blur previews */}
+          {activeBlurs.map((b) => (
+            <div
+              key={b.id}
+              aria-hidden="true"
+              className="pointer-events-none absolute rounded border border-amber-400/80"
+              style={{
+                left: `${b.x_pct}%`,
+                top: `${b.y_pct}%`,
+                width: `${b.w_pct}%`,
+                height: `${b.h_pct}%`,
+                backdropFilter: reducedEffects ? "none" : "blur(10px)",
+                backgroundColor: reducedEffects
+                  ? "rgba(20,20,20,0.72)"
+                  : "rgba(20,20,20,0.22)",
+              }}
+            />
+          ))}
+
+          {/* Interactive draw overlay */}
+          {drawingBlur && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={handleDrawDown}
+              onPointerMove={handleDrawMove}
+              onPointerUp={handleDrawUp}
+              onPointerCancel={handleDrawUp}
+              className="absolute inset-0 z-20 cursor-crosshair bg-black/15"
+            >
+              {drawRect && (
+                <div
+                  className="pointer-events-none absolute rounded border-2 border-dashed"
+                  style={{
+                    left: `${drawRect.x}%`,
+                    top: `${drawRect.y}%`,
+                    width: `${drawRect.w}%`,
+                    height: `${drawRect.h}%`,
+                    borderColor: "var(--accent)",
+                    backgroundColor: "rgba(230,90,43,0.18)",
+                  }}
+                />
+              )}
+            </div>
+          )}
+
+          {/* Non-blocking subtitle overlay without blank mode="wait" flicker */}
+          <AnimatePresence>
+            {activeSegment && wordLines.length > 0 && !drawingBlur && (
+              <motion.div
+                key={`${activeSegment.start_ms}-${subtitleStyle.animation}-${replayNonce}`}
+                {...motionProps}
+                onClick={(e) => e.stopPropagation()}
+                onPointerDown={handleSubPointerDown}
+                onPointerMove={handleSubPointerMove}
+                onPointerUp={handleSubPointerUp}
+                onPointerCancel={handleSubPointerUp}
+                title="Drag ke atas/bawah untuk atur posisi subtitle"
+                className="absolute inset-x-0 z-10 flex cursor-grab justify-center px-[6%] select-none active:cursor-grabbing"
+                style={overlayPositionStyle}
+              >
+                <div className="relative text-center leading-snug" style={boxStyle}>
+                  {draggingSub && (
+                    <span className="absolute -top-5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded bg-black/85 px-1.5 py-0.5 font-mono-readout text-[10px] text-white">
+                      <GripHorizontal className="h-3 w-3" aria-hidden="true" />
+                      {subtitleStyle.margin_v}px
+                    </span>
+                  )}
+                  {wordLines.map((line, lineIdx) => (
+                    <div key={lineIdx} className="flex flex-wrap justify-center gap-x-[0.28em]">
+                      {line.map((w, wordIdx) => {
+                        const state = activeWordKey(w.start_ms, w.end_ms);
+                        if (subtitleStyle.animation === "word_reveal" && state === "future") {
+                          return null;
+                        }
+                        const isWordHighlight =
+                          subtitleStyle.animation === "word_highlight" && state === "active";
+                        const isKaraokeLit =
+                          subtitleStyle.animation === "karaoke" &&
+                          (state === "active" || state === "past");
+                        const isRevealPop =
+                          subtitleStyle.animation === "word_reveal" && state === "active";
+
+                        return (
+                          <span
+                            key={`${w.start_ms}-${wordIdx}`}
+                            className="inline-block transition-transform duration-100"
+                            style={{
+                              color:
+                                isWordHighlight || isKaraokeLit || isRevealPop
+                                  ? subtitleStyle.highlight_color
+                                  : undefined,
+                              transform: isWordHighlight
+                                ? "scale(1.13)"
+                                : isRevealPop
+                                  ? "scale(1.06)"
+                                  : "scale(1)",
+                            }}
+                          >
+                            {w.word}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </div>
+
+      {/* Custom Studio Transport Bar (never overlaps captions) */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2"
         style={{
-          backgroundColor: "var(--bg-stage)",
-          borderColor: drawingBlur ? "var(--accent)" : "var(--border-subtle)",
+          borderColor: "var(--border-subtle)",
+          backgroundColor: "var(--bg-surface)",
         }}
       >
-        {videoUrl ? (
-          <video
-            ref={videoRef}
-            src={videoUrl}
-            controls={!drawingBlur}
-            className="h-full w-full"
-            width={1280}
-            height={720}
-            onPlay={() => {
-              setReplayTimeMs(null);
-              setIsPlaying(true);
-            }}
-            onPause={() => setIsPlaying(false)}
-            onEnded={() => setIsPlaying(false)}
-            onTimeUpdate={(e) => {
-              if (!isPlaying) {
-                onTimeUpdateMs(Math.round(e.currentTarget.currentTime * 1000));
-              }
-            }}
-          />
-        ) : (
-          <div
-            className="flex h-full w-full items-center justify-center p-4 text-sm"
-            style={{ color: "var(--text-secondary)" }}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={togglePlay}
+            disabled={!videoUrl}
+            aria-label={isPlaying ? "Pause video" : "Play video"}
+            title="Play / Pause (Space)"
+            className="btn-accent flex h-8 w-8 items-center justify-center rounded-full"
           >
-            Video playback requires launching via desktop Tauri runtime.
-          </div>
-        )}
-
-        {/* Active privacy blur previews */}
-        {activeBlurs.map((b) => (
-          <div
-            key={b.id}
-            aria-hidden="true"
-            className="pointer-events-none absolute rounded border border-amber-400/80"
-            style={{
-              left: `${b.x_pct}%`,
-              top: `${b.y_pct}%`,
-              width: `${b.w_pct}%`,
-              height: `${b.h_pct}%`,
-              backdropFilter: "blur(10px)",
-              backgroundColor: "rgba(20,20,20,0.22)",
-            }}
-          />
-        ))}
-
-        {/* Interactive draw overlay */}
-        {drawingBlur && (
-          <div
-            onPointerDown={handleDrawDown}
-            onPointerMove={handleDrawMove}
-            onPointerUp={handleDrawUp}
-            onPointerCancel={handleDrawUp}
-            className="absolute inset-0 z-20 cursor-crosshair bg-black/15"
-          >
-            {drawRect && (
-              <div
-                className="pointer-events-none absolute rounded border-2 border-dashed"
-                style={{
-                  left: `${drawRect.x}%`,
-                  top: `${drawRect.y}%`,
-                  width: `${drawRect.w}%`,
-                  height: `${drawRect.h}%`,
-                  borderColor: "var(--accent)",
-                  backgroundColor: "rgba(230,90,43,0.18)",
-                }}
-              />
+            {isPlaying ? (
+              <Pause className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+            ) : (
+              <Play className="ml-0.5 h-3.5 w-3.5 fill-current" aria-hidden="true" />
             )}
-          </div>
-        )}
+          </button>
 
-        <AnimatePresence mode="wait">
-          {activeSegment && wordLines.length > 0 && !drawingBlur && (
-            <motion.div
-              key={`${activeSegment.start_ms}-${subtitleStyle.animation}-${replayNonce}`}
-              {...motionProps}
-              onPointerDown={handleSubPointerDown}
-              onPointerMove={handleSubPointerMove}
-              onPointerUp={handleSubPointerUp}
-              onPointerCancel={handleSubPointerUp}
-              title="Drag vertically to reposition subtitle"
-              className="absolute inset-x-0 z-10 flex cursor-grab justify-center px-[7%] select-none active:cursor-grabbing"
-              style={overlayPositionStyle}
+          <button
+            type="button"
+            onClick={() => seekByMs(-5000)}
+            disabled={!videoUrl}
+            aria-label="Back 5 seconds"
+            title="-5s (J / ←)"
+            className="control-surface flex h-7 w-7 items-center justify-center"
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => seekByMs(5000)}
+            disabled={!videoUrl}
+            aria-label="Forward 5 seconds"
+            title="+5s (L / →)"
+            className="control-surface flex h-7 w-7 items-center justify-center"
+          >
+            <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => seekByMs(-33)}
+            disabled={!videoUrl}
+            aria-label="Previous frame"
+            title="-1 frame"
+            className="control-surface flex h-7 w-7 items-center justify-center"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => seekByMs(33)}
+            disabled={!videoUrl}
+            aria-label="Next frame"
+            title="+1 frame"
+            className="control-surface flex h-7 w-7 items-center justify-center"
+          >
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <span className="font-mono-readout ml-1.5 text-xs" style={{ color: "var(--text-secondary)" }}>
+            <span style={{ color: "var(--text-primary)" }}>{formatTimestamp(playheadMs)}</span>
+            {" / "}
+            {formatDuration(durationMs)}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {hasCuts && (
+            <button
+              type="button"
+              onClick={() => setPreviewCuts(!previewCuts)}
+              aria-pressed={previewCuts}
+              title="Skip bagian yang dihapus saat video diputar"
+              className={`flex min-h-[28px] items-center gap-1 px-2 text-[11px] font-medium ${
+                previewCuts ? "btn-accent" : "control-surface"
+              }`}
             >
-              <div className="relative text-center leading-snug" style={boxStyle}>
-                {draggingSub && (
-                  <span className="absolute -top-5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded bg-black/80 px-1.5 py-0.5 font-mono-readout text-[10px] text-white">
-                    <GripHorizontal className="h-3 w-3" aria-hidden="true" />
-                    {subtitleStyle.margin_v}px
-                  </span>
-                )}
-                {wordLines.map((line, lineIdx) => (
-                  <div key={lineIdx} className="flex flex-wrap justify-center gap-x-[0.28em]">
-                    {line.map((w, wordIdx) => {
-                      const state = activeWordKey(w.start_ms, w.end_ms);
-                      if (subtitleStyle.animation === "word_reveal" && state === "future") {
-                        return null;
-                      }
-                      const isWordHighlight =
-                        subtitleStyle.animation === "word_highlight" && state === "active";
-                      const isKaraokeLit =
-                        subtitleStyle.animation === "karaoke" &&
-                        (state === "active" || state === "past");
-                      const isRevealPop =
-                        subtitleStyle.animation === "word_reveal" && state === "active";
-
-                      return (
-                        <span
-                          key={`${w.start_ms}-${wordIdx}`}
-                          className="inline-block transition-transform duration-100"
-                          style={{
-                            color:
-                              isWordHighlight || isKaraokeLit || isRevealPop
-                                ? subtitleStyle.highlight_color
-                                : undefined,
-                            transform: isWordHighlight
-                              ? "scale(1.13)"
-                              : isRevealPop
-                                ? "scale(1.06)"
-                                : "scale(1)",
-                          }}
-                        >
-                          {w.word}
-                        </span>
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-            </motion.div>
+              <Scissors className="h-3 w-3" aria-hidden="true" />
+              Skip Cuts
+            </button>
           )}
-        </AnimatePresence>
+
+          <select
+            aria-label="Playback speed"
+            value={edits.speed}
+            onChange={(e) => onSpeedChange(Number(e.target.value))}
+            className="field-input font-mono-readout min-h-[28px] px-1.5 text-[11px]"
+          >
+            {SPEED_STEPS.map((spd) => (
+              <option key={spd} value={spd}>
+                {spd}x
+              </option>
+            ))}
+          </select>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setMuted((m) => !m)}
+              aria-label={muted ? "Unmute" : "Mute"}
+              className="control-surface flex h-7 w-7 items-center justify-center"
+            >
+              {muted || volume === 0 ? (
+                <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </button>
+            <input
+              type="range"
+              aria-label="Volume"
+              min={0}
+              max={1}
+              step={0.05}
+              value={muted ? 0 : volume}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setVolume(v);
+                if (v > 0 && muted) setMuted(false);
+              }}
+              className="studio-slider hidden w-16 sm:block"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            aria-label="Fullscreen"
+            title="Fullscreen"
+            className="control-surface flex h-7 w-7 items-center justify-center"
+          >
+            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </div>
   );

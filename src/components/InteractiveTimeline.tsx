@@ -7,13 +7,13 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { formatDuration, formatTimestamp } from "../lib/format";
+import { useEditorStore } from "../store/useEditorStore";
 import type { BlurRegion, KeepRange, TranscriptSegment } from "../types/clip";
 
 interface InteractiveTimelineProps {
   durationMs: number;
-  currentTimeMs: number;
   waveform: number[];
   keepRanges: KeepRange[];
   segments: TranscriptSegment[];
@@ -28,9 +28,64 @@ interface InteractiveTimelineProps {
   onRedo: () => void;
 }
 
+const WaveformSvg = memo(function WaveformSvg({ waveform }: { waveform: number[] }) {
+  if (waveform.length === 0) return null;
+  return (
+    <svg
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-x-0 top-10 h-6 w-full"
+      viewBox={`0 0 ${waveform.length} 24`}
+      preserveAspectRatio="none"
+    >
+      {waveform.map((peak, i) => {
+        const h = Math.max(1, peak * 22);
+        const y = (24 - h) / 2;
+        return (
+          <rect
+            key={i}
+            x={i}
+            y={y}
+            width={0.8}
+            height={h}
+            fill="var(--text-secondary)"
+            opacity={0.65}
+          />
+        );
+      })}
+    </svg>
+  );
+});
+
+const PlayheadTimecode = memo(function PlayheadTimecode({ safeDur }: { safeDur: number }) {
+  const playheadMs = useEditorStore((s) => s.playheadMs);
+  return (
+    <span className="font-mono-readout" style={{ color: "var(--text-secondary)" }}>
+      {formatTimestamp(playheadMs)} / {formatDuration(safeDur)}
+    </span>
+  );
+});
+
+const PlayheadLine = memo(function PlayheadLine({ safeDur }: { safeDur: number }) {
+  const playheadMs = useEditorStore((s) => s.playheadMs);
+  const pct = Math.max(0, Math.min(100, (playheadMs / safeDur) * 100));
+  return (
+    <div
+      className="pointer-events-none absolute inset-y-0 w-0.5 will-change-transform"
+      style={{
+        left: `${pct}%`,
+        backgroundColor: "var(--text-primary)",
+      }}
+    >
+      <div
+        className="h-2.5 w-2.5 -translate-x-[4px] rounded-b-sm"
+        style={{ backgroundColor: "var(--text-primary)" }}
+      />
+    </div>
+  );
+});
+
 export function InteractiveTimeline({
   durationMs,
-  currentTimeMs,
   waveform,
   keepRanges,
   segments,
@@ -53,7 +108,6 @@ export function InteractiveTimeline({
     (sum, r) => sum + Math.max(0, r.end_ms - r.start_ms),
     0,
   );
-  const playheadPct = Math.max(0, Math.min(100, (currentTimeMs / safeDur) * 100));
 
   const seekFromClientX = (clientX: number) => {
     const el = trackRef.current;
@@ -64,15 +118,17 @@ export function InteractiveTimeline({
   };
 
   return (
-    <section aria-label="Interactive video timeline" className="studio-card space-y-2.5 p-3">
+    <section
+      data-tour="timeline"
+      aria-label="Interactive video timeline"
+      className="studio-card space-y-2.5 p-3"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="font-semibold">Timeline</span>
+          <PlayheadTimecode safeDur={safeDur} />
           <span className="font-mono-readout" style={{ color: "var(--text-secondary)" }}>
-            {formatTimestamp(currentTimeMs)} / {formatDuration(safeDur)}
-          </span>
-          <span className="font-mono-readout" style={{ color: "var(--text-secondary)" }}>
-            · {keepRanges.length} part{keepRanges.length === 1 ? "" : "s"} ({formatDuration(keptTotalMs)} kept)
+            · {keepRanges.length} bagian ({formatDuration(keptTotalMs)})
           </span>
         </div>
 
@@ -80,11 +136,11 @@ export function InteractiveTimeline({
           <button
             type="button"
             onClick={onSplitAtPlayhead}
-            title="Split clip at playhead"
+            title="Potong video di posisi playhead (S)"
             className="control-surface flex min-h-[30px] items-center gap-1 px-2.5 text-xs font-medium"
           >
             <Scissors className="h-3 w-3" aria-hidden="true" />
-            Split
+            Split (S)
           </button>
 
           <button
@@ -92,7 +148,7 @@ export function InteractiveTimeline({
             onClick={onUndo}
             disabled={!canUndo}
             aria-label="Undo edit"
-            title="Undo"
+            title="Undo (Ctrl+Z)"
             className="control-surface flex h-[30px] w-[30px] items-center justify-center"
           >
             <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -103,7 +159,7 @@ export function InteractiveTimeline({
             onClick={onRedo}
             disabled={!canRedo}
             aria-label="Redo edit"
-            title="Redo"
+            title="Redo (Ctrl+Y)"
             className="control-surface flex h-[30px] w-[30px] items-center justify-center"
           >
             <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -112,7 +168,7 @@ export function InteractiveTimeline({
           <button
             type="button"
             onClick={onResetCuts}
-            title="Restore full clip"
+            title="Kembalikan video utuh"
             className="control-surface flex min-h-[30px] items-center gap-1 px-2.5 text-xs"
           >
             <RotateCcw className="h-3 w-3" aria-hidden="true" />
@@ -191,7 +247,7 @@ export function InteractiveTimeline({
                         onRemoveRange(idx);
                       }}
                       aria-label={`Remove segment ${idx + 1}`}
-                      title="Remove this section from export"
+                      title="Hapus bagian ini dari hasil export"
                       className="mr-0.5 flex h-5 w-5 items-center justify-center rounded bg-black/70 text-white opacity-90 hover:bg-red-700"
                     >
                       <Trash2 className="h-3 w-3" aria-hidden="true" />
@@ -202,31 +258,7 @@ export function InteractiveTimeline({
             })}
           </div>
 
-          {/* Audio waveform */}
-          {waveform.length > 0 && (
-            <svg
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-10 h-6 w-full"
-              viewBox={`0 0 ${waveform.length} 24`}
-              preserveAspectRatio="none"
-            >
-              {waveform.map((peak, i) => {
-                const h = Math.max(1, peak * 22);
-                const y = (24 - h) / 2;
-                return (
-                  <rect
-                    key={i}
-                    x={i}
-                    y={y}
-                    width={0.8}
-                    height={h}
-                    fill="var(--text-secondary)"
-                    opacity={0.65}
-                  />
-                );
-              })}
-            </svg>
-          )}
+          <WaveformSvg waveform={waveform} />
 
           {/* Captions track */}
           <div className="pointer-events-none absolute inset-x-0 bottom-4 h-2.5">
@@ -268,20 +300,37 @@ export function InteractiveTimeline({
             })}
           </div>
 
-          {/* Playhead */}
-          <div
-            className="pointer-events-none absolute inset-y-0 w-0.5"
-            style={{
-              left: `${playheadPct}%`,
-              backgroundColor: "var(--text-primary)",
-            }}
-          >
-            <div
-              className="h-2.5 w-2.5 -translate-x-[4px] rounded-b-sm"
-              style={{ backgroundColor: "var(--text-primary)" }}
-            />
-          </div>
+          <PlayheadLine safeDur={safeDur} />
         </div>
+      </div>
+
+      {/* Color-coded legend for beginners */}
+      <div
+        className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]"
+        style={{ color: "var(--text-secondary)" }}
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            className="inline-block h-2.5 w-2.5 rounded-sm border"
+            style={{ backgroundColor: "var(--accent-soft)", borderColor: "var(--accent)" }}
+          />
+          Bagian Video (Disimpan)
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            className="inline-block h-2.5 w-2.5 rounded-sm"
+            style={{ backgroundColor: "var(--text-secondary)", opacity: 0.65 }}
+          />
+          Gelombang Suara
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: "#60a5fa" }} />
+          Subtitle
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: "#fbbf24" }} />
+          Blur Privasi
+        </span>
       </div>
     </section>
   );

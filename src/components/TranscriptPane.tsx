@@ -14,10 +14,11 @@ import {
   Wand2,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { buildAiPolishPrompt, parseAiPolishJson } from "../lib/aiPolish";
 import { formatDuration, formatTimestamp, parseTimestampInput } from "../lib/format";
+import { useEditorStore } from "../store/useEditorStore";
 import { SubtitleStyleStudio } from "./SubtitleStyleStudio";
 import { isTauriRuntime } from "../lib/tauri";
 import type {
@@ -32,7 +33,6 @@ interface TranscriptPaneProps {
   clip: ClipRecord;
   sttStatus: SttEngineStatus | null;
   subtitleStyle: SubtitleStyle;
-  currentTimeMs: number;
   busy: boolean;
   onSubtitleStyleChange: (next: SubtitleStyle) => void;
   onReplayPreview: () => void;
@@ -55,7 +55,6 @@ export function TranscriptPane({
   clip,
   sttStatus,
   subtitleStyle,
-  currentTimeMs,
   busy,
   onSubtitleStyleChange,
   onReplayPreview,
@@ -116,11 +115,12 @@ export function TranscriptPane({
     };
   }, [clip.id]);
 
-  const activeRowIndex = useMemo(() => {
-    return clip.transcript_segments.findIndex(
-      (s) => currentTimeMs >= s.start_ms && currentTimeMs <= s.end_ms,
-    );
-  }, [clip.transcript_segments, currentTimeMs]);
+  // Subscribe only to derived active row index so TranscriptPane does NOT re-render 60x/sec.
+  const activeRowIndex = useEditorStore((s) =>
+    clip.transcript_segments.findIndex(
+      (seg) => s.playheadMs >= seg.start_ms && s.playheadMs <= seg.end_ms,
+    ),
+  );
 
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages - 1);

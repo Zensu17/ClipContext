@@ -86,6 +86,8 @@ export interface HardwareProfile {
   available_encoders: string[];
   preferred_encoder: string;
   recommended_tier: "eco" | "balanced" | "studio" | string;
+  cuda_whisper_ready?: boolean;
+  cached_whisper_models?: string[];
 }
 
 export interface PerformanceSettings {

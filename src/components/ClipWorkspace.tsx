@@ -100,7 +100,6 @@ export function ClipWorkspace({
 }: ClipWorkspaceProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [activeTab, setActiveTab] = useState<StudioTab>("captions");
-  const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [replayNonce, setReplayNonce] = useState(0);
 
   const [title, setTitle] = useState("");
@@ -133,7 +132,6 @@ export function ClipWorkspace({
     setTitle(clip.title);
     setTags(clip.tags);
     setNotes(clip.notes);
-    setCurrentTimeMs(0);
     hydrate(clip.id, clip.edits, clip.duration_ms);
 
     let cancelled = false;
@@ -182,30 +180,33 @@ export function ClipWorkspace({
 
       if (e.key === "ArrowLeft" || e.key.toLowerCase() === "j") {
         e.preventDefault();
-        const nextMs = Math.max(0, currentTimeMs - 5000);
-        setCurrentTimeMs(nextMs);
+        const cur = useEditorStore.getState().playheadMs;
+        const nextMs = Math.max(0, cur - 5000);
+        useEditorStore.getState().setPlayheadMs(nextMs);
         if (videoRef.current) videoRef.current.currentTime = nextMs / 1000;
         return;
       }
 
       if (e.key === "ArrowRight" || e.key.toLowerCase() === "l") {
         e.preventDefault();
-        const nextMs = Math.min(clip.duration_ms, currentTimeMs + 5000);
-        setCurrentTimeMs(nextMs);
+        const cur = useEditorStore.getState().playheadMs;
+        const nextMs = Math.min(clip.duration_ms, cur + 5000);
+        useEditorStore.getState().setPlayheadMs(nextMs);
         if (videoRef.current) videoRef.current.currentTime = nextMs / 1000;
         return;
       }
 
       if (!mod && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        if (splitAt(currentTimeMs, clip.duration_ms)) {
+        const cur = useEditorStore.getState().playheadMs;
+        if (splitAt(cur, clip.duration_ms)) {
           toast.success("Clip split at playhead.");
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clip, currentTimeMs, redo, splitAt, undo]);
+  }, [clip, redo, splitAt, undo]);
 
   if (loading) {
     return (
@@ -324,7 +325,7 @@ export function ClipWorkspace({
   ];
 
   const seekToMs = (ms: number) => {
-    setCurrentTimeMs(ms);
+    useEditorStore.getState().setPlayheadMs(ms);
     if (videoRef.current) {
       videoRef.current.currentTime = ms / 1000;
     }
@@ -405,16 +406,16 @@ export function ClipWorkspace({
           videoRef={videoRef}
           videoUrl={videoUrl}
           durationMs={clip.duration_ms}
-          currentTimeMs={currentTimeMs}
           segments={clip.transcript_segments}
           subtitleStyle={subtitleStyle}
           edits={edits}
           drawingBlur={drawingBlur}
+          reducedEffects={Boolean(effectiveConfig?.reduced_effects)}
           replayNonce={replayNonce}
-          onTimeUpdateMs={setCurrentTimeMs}
           onMarginVChange={(margin_v) =>
             onSubtitleStyleChange({ ...subtitleStyle, margin_v })
           }
+          onSpeedChange={(speed) => commitEdits({ ...edits, speed })}
           onAddBlurRegion={(r) => {
             addBlurRegion(r);
             toast.success("Blur box added.");
@@ -424,7 +425,6 @@ export function ClipWorkspace({
 
         <InteractiveTimeline
           durationMs={clip.duration_ms}
-          currentTimeMs={currentTimeMs}
           waveform={waveform}
           keepRanges={edits.keep_ranges}
           segments={clip.transcript_segments}
@@ -433,7 +433,8 @@ export function ClipWorkspace({
           canRedo={future.length > 0}
           onSeekMs={seekToMs}
           onSplitAtPlayhead={() => {
-            if (splitAt(currentTimeMs, clip.duration_ms)) {
+            const cur = useEditorStore.getState().playheadMs;
+            if (splitAt(cur, clip.duration_ms)) {
               toast.success("Clip split at playhead.");
             } else {
               toast.info("Move playhead away from an edge to split.");
@@ -489,14 +490,13 @@ export function ClipWorkspace({
                 clip={clip}
                 sttStatus={sttStatus}
                 subtitleStyle={subtitleStyle}
-                currentTimeMs={currentTimeMs}
                 busy={busy}
                 onSubtitleStyleChange={onSubtitleStyleChange}
                 onReplayPreview={() => setReplayNonce((n) => n + 1)}
                 onSeek={(sec) => {
                   if (videoRef.current) {
                     videoRef.current.currentTime = sec;
-                    setCurrentTimeMs(Math.round(sec * 1000));
+                    useEditorStore.getState().setPlayheadMs(Math.round(sec * 1000));
                     void videoRef.current.play().catch(() => undefined);
                   }
                 }}
