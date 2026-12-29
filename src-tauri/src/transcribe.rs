@@ -127,13 +127,25 @@ fn run_whisper_cli(
 }
 
 fn run_faster_whisper(wav_path: &Path, language: &str) -> Result<Vec<TranscriptSegment>, String> {
+    // Load FFmpeg's 16kHz mono pcm_s16le WAV directly so PyAV 19+ metadata_errors mismatch is bypassed.
     let script = r#"
-import json, sys
+import json, os, sys, wave
+import numpy as np
 from faster_whisper import WhisperModel
 wav = sys.argv[1]
 lang = None if sys.argv[2] in ("", "auto") else sys.argv[2]
-model = WhisperModel("small", compute_type="int8")
-segments, _ = model.transcribe(wav, language=lang)
+with wave.open(wav, "rb") as wf:
+    if wf.getnchannels() != 1 or wf.getsampwidth() != 2:
+        raise RuntimeError(f"Expected mono 16-bit PCM WAV, got {wf.getnchannels()}ch {wf.getsampwidth()*8}bit")
+    pcm = wf.readframes(wf.getnframes())
+audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+if audio.size == 0:
+    print("[]")
+    sys.exit(0)
+device = os.environ.get("CLIPCONTEXT_WHISPER_DEVICE", "cpu").strip() or "cpu"
+model_name = os.environ.get("CLIPCONTEXT_WHISPER_SIZE", "small").strip() or "small"
+model = WhisperModel(model_name, device=device, compute_type="int8")
+segments, _ = model.transcribe(audio, language=lang)
 out = [
     {"start_ms": int(s.start * 1000), "end_ms": int(s.end * 1000), "text": s.text.strip()}
     for s in segments if s.text.strip()
