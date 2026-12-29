@@ -73,6 +73,7 @@ export function ClipWorkspace({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [activeTab, setActiveTab] = useState<StudioTab>("captions");
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
+  const [replayNonce, setReplayNonce] = useState(0);
 
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState("");
@@ -207,6 +208,7 @@ export function ClipWorkspace({
           currentTimeMs={currentTimeMs}
           segments={clip.transcript_segments}
           subtitleStyle={subtitleStyle}
+          replayNonce={replayNonce}
           startSec={startSec}
           endSec={endSec}
           onTimeUpdateMs={setCurrentTimeMs}
@@ -214,6 +216,9 @@ export function ClipWorkspace({
             setStartSec(s);
             setEndSec(e);
           }}
+          onMarginVChange={(margin_v) =>
+            onSubtitleStyleChange({ ...subtitleStyle, margin_v })
+          }
         />
 
         <div
@@ -258,6 +263,7 @@ export function ClipWorkspace({
                 currentTimeMs={currentTimeMs}
                 busy={busy}
                 onSubtitleStyleChange={onSubtitleStyleChange}
+                onReplayPreview={() => setReplayNonce((n) => n + 1)}
                 onSeek={(sec) => {
                   if (videoRef.current) {
                     videoRef.current.currentTime = sec;

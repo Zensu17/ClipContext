@@ -9,6 +9,13 @@ import {
   parseTimestampInput,
   wrapCaptionLines,
 } from "./format";
+import {
+  applyPresetToStyle,
+  resolveSegmentWords,
+  splitBalancedWordLines,
+  SUBTITLE_PRESETS,
+} from "./subtitlePresets";
+import { DEFAULT_SUBTITLE_STYLE } from "../types/clip";
 
 describe("format utilities", () => {
   it("formats durations and timestamps cleanly", () => {
@@ -86,5 +93,24 @@ describe("format utilities", () => {
     const lines = wrapped.split("\n");
     expect(lines.length).toBe(2);
     expect(Math.abs(lines[0].length - lines[1].length)).toBeLessThan(12);
+  });
+
+  it("exposes 10 presets and resolves balanced word timestamps", () => {
+    expect(SUBTITLE_PRESETS.length).toBe(10);
+    const styled = applyPresetToStyle(DEFAULT_SUBTITLE_STYLE, "hormozi_pop");
+    expect(styled.highlight_color).toBe("#FFD400");
+    expect(styled.uppercase).toBe(true);
+
+    const words = resolveSegmentWords({
+      start_ms: 0,
+      end_ms: 2000,
+      text: "Halo dunia selamat datang kembali di ClipContext",
+    });
+    expect(words.length).toBe(7);
+    expect(words[0].start_ms).toBe(0);
+    expect(words[6].end_ms).toBe(2000);
+
+    const lines = splitBalancedWordLines(words, 28);
+    expect(lines.length).toBe(2);
   });
 });

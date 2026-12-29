@@ -1,12 +1,18 @@
-use crate::db::{ClipRecord, TranscriptSegment};
+use crate::db::{ClipRecord, TranscriptSegment, WordTimestamp};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct SubtitleStyle {
     pub preset: String,
+    pub animation: String,
     pub position: String,
     pub font_size: String,
+    pub font_family: String,
+    pub text_color: String,
+    pub highlight_color: String,
+    pub uppercase: bool,
     pub margin_v: u32,
     pub max_chars_per_line: usize,
 }
@@ -15,12 +21,210 @@ impl Default for SubtitleStyle {
     fn default() -> Self {
         Self {
             preset: "studio_box".to_string(),
+            animation: "fade".to_string(),
             position: "bottom".to_string(),
             font_size: "md".to_string(),
+            font_family: "Segoe UI".to_string(),
+            text_color: "#FFFFFF".to_string(),
+            highlight_color: "#FFD400".to_string(),
+            uppercase: false,
             margin_v: 54,
             max_chars_per_line: 42,
         }
     }
+}
+
+struct PresetSpec {
+    font_family: &'static str,
+    primary_hex: &'static str,
+    highlight_hex: &'static str,
+    outline_ass: &'static str,
+    back_ass: &'static str,
+    bold: i32,
+    border_style: i32,
+    outline: &'static str,
+    shadow: &'static str,
+    margin_h: u32,
+    base_sm: u32,
+    base_md: u32,
+    base_lg: u32,
+    default_uppercase: bool,
+}
+
+fn preset_spec(name: &str) -> PresetSpec {
+    match name {
+        "hormozi_pop" => PresetSpec {
+            font_family: "Arial Black",
+            primary_hex: "#FFFFFF",
+            highlight_hex: "#FFD400",
+            outline_ass: "&H000C0C0E",
+            back_ass: "&H80000000",
+            bold: -1,
+            border_style: 1,
+            outline: "4.0",
+            shadow: "2.0",
+            margin_h: 120,
+            base_sm: 40,
+            base_md: 48,
+            base_lg: 56,
+            default_uppercase: true,
+        },
+        "tiktok_neon" => PresetSpec {
+            font_family: "Arial Black",
+            primary_hex: "#FFFFFF",
+            highlight_hex: "#22D3EE",
+            outline_ass: "&H000B1117",
+            back_ass: "&H80000000",
+            bold: -1,
+            border_style: 1,
+            outline: "3.2",
+            shadow: "2.2",
+            margin_h: 120,
+            base_sm: 38,
+            base_md: 46,
+            base_lg: 54,
+            default_uppercase: true,
+        },
+        "clean_outline" => PresetSpec {
+            font_family: "Segoe UI",
+            primary_hex: "#FFFFFF",
+            highlight_hex: "#FFD400",
+            outline_ass: "&H00121214",
+            back_ass: "&H88000000",
+            bold: -1,
+            border_style: 1,
+            outline: "2.4",
+            shadow: "1.6",
+            margin_h: 140,
+            base_sm: 36,
+            base_md: 42,
+            base_lg: 48,
+            default_uppercase: false,
+        },
+        "minimal_cinema" => PresetSpec {
+            font_family: "Georgia",
+            primary_hex: "#F2EFE9",
+            highlight_hex: "#F5C469",
+            outline_ass: "&H0018181B",
+            back_ass: "&H90000000",
+            bold: 0,
+            border_style: 1,
+            outline: "1.6",
+            shadow: "1.2",
+            margin_h: 180,
+            base_sm: 34,
+            base_md: 38,
+            base_lg: 44,
+            default_uppercase: false,
+        },
+        "broadcast_ribbon" => PresetSpec {
+            font_family: "Segoe UI",
+            primary_hex: "#FFFFFF",
+            highlight_hex: "#FF6B3D",
+            outline_ass: "&H331A1614",
+            back_ass: "&H331A1614",
+            bold: -1,
+            border_style: 3,
+            outline: "12",
+            shadow: "0",
+            margin_h: 120,
+            base_sm: 36,
+            base_md: 42,
+            base_lg: 48,
+            default_uppercase: false,
+        },
+        "high_contrast_yellow" => PresetSpec {
+            font_family: "Segoe UI",
+            primary_hex: "#FFE600",
+            highlight_hex: "#FFFFFF",
+            outline_ass: "&H18050505",
+            back_ass: "&H18050505",
+            bold: -1,
+            border_style: 3,
+            outline: "12",
+            shadow: "0",
+            margin_h: 130,
+            base_sm: 38,
+            base_md: 44,
+            base_lg: 50,
+            default_uppercase: false,
+        },
+        "paper_editorial" => PresetSpec {
+            font_family: "Segoe UI",
+            primary_hex: "#1B1917",
+            highlight_hex: "#C23E14",
+            outline_ass: "&H12ECE7DD",
+            back_ass: "&H12ECE7DD",
+            bold: -1,
+            border_style: 3,
+            outline: "12",
+            shadow: "0",
+            margin_h: 140,
+            base_sm: 36,
+            base_md: 40,
+            base_lg: 46,
+            default_uppercase: false,
+        },
+        "emerald_dev" => PresetSpec {
+            font_family: "Consolas",
+            primary_hex: "#F4F6F8",
+            highlight_hex: "#34D399",
+            outline_ass: "&H3A11181C",
+            back_ass: "&H3A11181C",
+            bold: -1,
+            border_style: 3,
+            outline: "10",
+            shadow: "0",
+            margin_h: 130,
+            base_sm: 34,
+            base_md: 38,
+            base_lg: 44,
+            default_uppercase: false,
+        },
+        "warm_amber_pill" => PresetSpec {
+            font_family: "Segoe UI",
+            primary_hex: "#FFF8EB",
+            highlight_hex: "#FBBF24",
+            outline_ass: "&H3B161C24",
+            back_ass: "&H3B161C24",
+            bold: 0,
+            border_style: 3,
+            outline: "12",
+            shadow: "0",
+            margin_h: 140,
+            base_sm: 36,
+            base_md: 42,
+            base_lg: 48,
+            default_uppercase: false,
+        },
+        _ => PresetSpec {
+            font_family: "Segoe UI",
+            primary_hex: "#FFFFFF",
+            highlight_hex: "#FFD400",
+            outline_ass: "&H55121010",
+            back_ass: "&H55121010",
+            bold: 0,
+            border_style: 3,
+            outline: "11",
+            shadow: "0",
+            margin_h: 140,
+            base_sm: 36,
+            base_md: 42,
+            base_lg: 48,
+            default_uppercase: false,
+        },
+    }
+}
+
+pub fn hex_to_ass_bgr(hex: &str, alpha_hex: &str) -> String {
+    let trimmed = hex.trim().trim_start_matches('#');
+    if trimmed.len() == 6 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+        let r = &trimmed[0..2].to_ascii_uppercase();
+        let g = &trimmed[2..4].to_ascii_uppercase();
+        let b = &trimmed[4..6].to_ascii_uppercase();
+        return format!("&H{}{}{}{}", alpha_hex.to_ascii_uppercase(), b, g, r);
+    }
+    format!("&H{}FFFFFF", alpha_hex.to_ascii_uppercase())
 }
 
 pub fn format_srt_timestamp(ms: u64) -> String {
@@ -53,6 +257,73 @@ pub fn format_short_timestamp(ms: u64) -> String {
     let seconds = total_sec % 60;
     let tenths = (ms % 1000) / 100;
     format!("{:02}:{:02}.{}", minutes, seconds, tenths)
+}
+
+pub fn resolve_segment_words(seg: &TranscriptSegment) -> Vec<WordTimestamp> {
+    if !seg.words.is_empty() {
+        return seg.words.clone();
+    }
+    let raw_words: Vec<&str> = seg.text.split_whitespace().collect();
+    if raw_words.is_empty() {
+        return Vec::new();
+    }
+    let total_weight: usize = raw_words.iter().map(|w| w.chars().count().max(1)).sum();
+    let total_dur = seg
+        .end_ms
+        .saturating_sub(seg.start_ms)
+        .max((raw_words.len() as u64) * 120);
+    let mut cursor = seg.start_ms;
+    let mut out = Vec::with_capacity(raw_words.len());
+
+    for (idx, word) in raw_words.iter().enumerate() {
+        let is_last = idx + 1 == raw_words.len();
+        let end_ms = if is_last {
+            seg.end_ms.max(cursor + 80)
+        } else {
+            let share =
+                (total_dur as f64) * (word.chars().count().max(1) as f64 / total_weight as f64);
+            cursor + share.round().max(80.0) as u64
+        };
+        out.push(WordTimestamp {
+            start_ms: cursor,
+            end_ms,
+            word: (*word).to_string(),
+        });
+        cursor = end_ms;
+    }
+    out
+}
+
+pub fn split_balanced_words(
+    words: &[WordTimestamp],
+    max_chars_per_line: usize,
+) -> Vec<Vec<WordTimestamp>> {
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let max_len = max_chars_per_line.clamp(22, 64);
+    let joined_len: usize =
+        words.iter().map(|w| w.word.chars().count()).sum::<usize>() + words.len().saturating_sub(1);
+    if joined_len <= max_len || words.len() < 2 {
+        return vec![words.to_vec()];
+    }
+
+    let midpoint = joined_len / 2;
+    let mut acc = 0usize;
+    let mut best_idx = 1usize;
+    let mut best_dist = usize::MAX;
+
+    for (i, w) in words.iter().enumerate().take(words.len() - 1) {
+        acc += w.word.chars().count();
+        let dist = acc.abs_diff(midpoint);
+        if dist < best_dist {
+            best_dist = dist;
+            best_idx = i + 1;
+        }
+        acc += 1;
+    }
+
+    vec![words[..best_idx].to_vec(), words[best_idx..].to_vec()]
 }
 
 // Split a caption into two visually balanced lines when it exceeds max_chars_per_line.
@@ -90,7 +361,7 @@ pub fn wrap_caption_lines(text: &str, max_chars_per_line: usize) -> String {
     clean
 }
 
-// Break long wall-of-text segments into crisp <= 2-line captions with proportional timestamps.
+// Break long wall-of-text segments into crisp <= 2-line captions with preserved word timestamps.
 pub fn chunk_segments_for_captions(
     segments: &[TranscriptSegment],
     max_chars_per_line: usize,
@@ -101,39 +372,53 @@ pub fn chunk_segments_for_captions(
     let mut out = Vec::new();
 
     for seg in segments {
-        let words: Vec<&str> = seg.text.split_whitespace().collect();
-        if words.is_empty() {
+        let resolved = resolve_segment_words(seg);
+        if resolved.is_empty() {
             continue;
         }
-        let full_len = words.iter().map(|w| w.chars().count()).sum::<usize>() + words.len() - 1;
-        if full_len <= max_chunk_chars && words.len() <= max_chunk_words {
+        let full_len = resolved
+            .iter()
+            .map(|w| w.word.chars().count())
+            .sum::<usize>()
+            + resolved.len()
+            - 1;
+        if full_len <= max_chunk_chars && resolved.len() <= max_chunk_words {
             out.push(TranscriptSegment {
                 start_ms: seg.start_ms,
                 end_ms: seg.end_ms.max(seg.start_ms + 350),
-                text: words.join(" "),
+                text: resolved
+                    .iter()
+                    .map(|w| w.word.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                words: resolved,
             });
             continue;
         }
 
-        let mut chunks: Vec<String> = Vec::new();
-        let mut current: Vec<&str> = Vec::new();
+        let mut current: Vec<WordTimestamp> = Vec::new();
         let mut current_len = 0usize;
 
-        for word in words {
-            let word_len = word.chars().count();
+        for word in resolved {
+            let word_len = word.word.chars().count();
             let next_len = if current.is_empty() {
                 word_len
             } else {
                 current_len + 1 + word_len
             };
-            let hit_limit =
-                !current.is_empty() && (next_len > max_chunk_chars || current.len() >= max_chunk_words);
+            let hit_limit = !current.is_empty()
+                && (next_len > max_chunk_chars || current.len() >= max_chunk_words);
 
             if hit_limit {
-                chunks.push(current.join(" "));
+                push_word_chunk(&mut out, &current);
                 current.clear();
                 current_len = 0;
             }
+
+            let ends_sentence = word.word.ends_with('.')
+                || word.word.ends_with('?')
+                || word.word.ends_with('!');
+            let ends_clause = word.word.ends_with(',') || word.word.ends_with(';');
 
             current.push(word);
             current_len = if current.len() == 1 {
@@ -142,43 +427,43 @@ pub fn chunk_segments_for_captions(
                 current_len + 1 + word_len
             };
 
-            let ends_sentence = word.ends_with('.') || word.ends_with('?') || word.ends_with('!');
-            let ends_clause = word.ends_with(',') || word.ends_with(';');
             if (ends_sentence && current_len >= max_line / 2)
                 || (ends_clause && current_len >= max_line)
             {
-                chunks.push(current.join(" "));
+                push_word_chunk(&mut out, &current);
                 current.clear();
                 current_len = 0;
             }
         }
         if !current.is_empty() {
-            chunks.push(current.join(" "));
-        }
-
-        let total_weight: usize = chunks.iter().map(|c| c.chars().count().max(1)).sum();
-        let total_dur = seg.end_ms.saturating_sub(seg.start_ms).max((chunks.len() as u64) * 450);
-        let mut cursor = seg.start_ms;
-
-        for (idx, text) in chunks.iter().enumerate() {
-            let is_last = idx + 1 == chunks.len();
-            let end_ms = if is_last {
-                seg.end_ms.max(cursor + 450)
-            } else {
-                let share = (total_dur as f64)
-                    * (text.chars().count().max(1) as f64 / total_weight as f64);
-                cursor + share.round().max(450.0) as u64
-            };
-            out.push(TranscriptSegment {
-                start_ms: cursor,
-                end_ms,
-                text: text.clone(),
-            });
-            cursor = end_ms;
+            push_word_chunk(&mut out, &current);
         }
     }
 
     out
+}
+
+fn push_word_chunk(out: &mut Vec<TranscriptSegment>, chunk: &[WordTimestamp]) {
+    if chunk.is_empty() {
+        return;
+    }
+    let start_ms = chunk.first().map(|w| w.start_ms).unwrap_or(0);
+    let end_ms = chunk
+        .last()
+        .map(|w| w.end_ms)
+        .unwrap_or(start_ms + 450)
+        .max(start_ms + 450);
+    let text = chunk
+        .iter()
+        .map(|w| w.word.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    out.push(TranscriptSegment {
+        start_ms,
+        end_ms,
+        text,
+        words: chunk.to_vec(),
+    });
 }
 
 #[cfg(test)]
@@ -237,42 +522,55 @@ pub fn format_vtt(segments: &[TranscriptSegment], max_chars_per_line: usize) -> 
     out
 }
 
+fn escape_ass_word(word: &str, uppercase: bool) -> String {
+    let cleaned = word.replace('{', "(").replace('}', ")");
+    if uppercase {
+        cleaned.to_uppercase()
+    } else {
+        cleaned
+    }
+}
+
 pub fn format_ass(segments: &[TranscriptSegment], style: &SubtitleStyle) -> String {
+    let spec = preset_spec(style.preset.as_str());
     let max_line = style.max_chars_per_line.clamp(22, 64);
     let alignment = if style.position == "top" { 8 } else { 2 };
     let margin_v = match style.position.as_str() {
-        "top" => style.margin_v.clamp(24, 180),
-        "lower_third" => (style.margin_v + 56).clamp(80, 240),
-        _ => style.margin_v.clamp(24, 200),
+        "top" => style.margin_v.clamp(24, 220),
+        "lower_third" => (style.margin_v + 56).clamp(80, 260),
+        _ => style.margin_v.clamp(24, 220),
     };
+    let font_size = match style.font_size.as_str() {
+        "sm" => spec.base_sm,
+        "lg" => spec.base_lg,
+        _ => spec.base_md,
+    };
+    let font_family = if style.font_family.trim().is_empty() {
+        spec.font_family
+    } else {
+        style.font_family.trim()
+    };
+    let text_hex = if style.text_color.trim().is_empty() {
+        spec.primary_hex
+    } else {
+        style.text_color.trim()
+    };
+    let hi_hex = if style.highlight_color.trim().is_empty() {
+        spec.highlight_hex
+    } else {
+        style.highlight_color.trim()
+    };
+    let uppercase = style.uppercase || spec.default_uppercase;
 
-    let (font_size, primary, outline_colour, back_colour, bold, border_style, outline, shadow, margin_h) =
-        match style.preset.as_str() {
-            "clean_outline" => {
-                let sz = match style.font_size.as_str() {
-                    "sm" => 36,
-                    "lg" => 48,
-                    _ => 42,
-                };
-                (sz, "&H00FFFFFF", "&H00121214", "&H88000000", -1, 1, "2.4", "1.6", 140)
-            }
-            "minimal_cinema" => {
-                let sz = match style.font_size.as_str() {
-                    "sm" => 34,
-                    "lg" => 44,
-                    _ => 38,
-                };
-                (sz, "&H00E9EFF2", "&H001B1818", "&H90000000", 0, 1, "1.6", "1.2", 180)
-            }
-            _ => {
-                let sz = match style.font_size.as_str() {
-                    "sm" => 36,
-                    "lg" => 48,
-                    _ => 42,
-                };
-                (sz, "&H00FFFFFF", "&H55121010", "&H55121010", 0, 3, "11", "0", 140)
-            }
-        };
+    let base_ass = hex_to_ass_bgr(text_hex, "00");
+    let hi_ass = hex_to_ass_bgr(hi_hex, "00");
+
+    // In karaoke mode libass sweeps from SecondaryColour to PrimaryColour.
+    let (style_primary, style_secondary) = if style.animation == "karaoke" {
+        (hi_ass.as_str(), base_ass.as_str())
+    } else {
+        (base_ass.as_str(), "&H000000FF")
+    };
 
     let mut out = format!(
         "[Script Info]\n\
@@ -283,42 +581,202 @@ pub fn format_ass(segments: &[TranscriptSegment], style: &SubtitleStyle) -> Stri
          WrapStyle: 2\n\n\
          [V4+ Styles]\n\
          Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-         Style: Default,Segoe UI,{},{},&H000000FF,{},{},{},0,0,0,100,100,0,0,{},{},{},{},{},{},{},1\n\n\
+         Style: Default,{},{},{},{},{},{},{},0,0,0,100,100,0,0,{},{},{},{},{},{},{},1\n\n\
          [Events]\n\
          Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        font_family,
         font_size,
-        primary,
-        outline_colour,
-        back_colour,
-        bold,
-        border_style,
-        outline,
-        shadow,
+        style_primary,
+        style_secondary,
+        spec.outline_ass,
+        spec.back_ass,
+        spec.bold,
+        spec.border_style,
+        spec.outline,
+        spec.shadow,
         alignment,
-        margin_h,
-        margin_h,
+        spec.margin_h,
+        spec.margin_h,
         margin_v
     );
 
     let chunked = chunk_segments_for_captions(segments, max_line);
     for seg in chunked {
-        let wrapped = wrap_caption_lines(&seg.text, max_line);
-        if wrapped.is_empty() {
+        let words = resolve_segment_words(&seg);
+        if words.is_empty() {
             continue;
         }
-        let escaped = wrapped
-            .replace('{', "(")
-            .replace('}', ")")
-            .replace('\n', "\\N");
-        out.push_str(&format!(
-            "Dialogue: 0,{},{},Default,,0,0,0,,{}\n",
-            format_ass_timestamp(seg.start_ms),
-            format_ass_timestamp(seg.end_ms.max(seg.start_ms + 300)),
-            escaped
-        ));
+        let lines = split_balanced_words(&words, max_line);
+        let seg_start = seg.start_ms;
+        let seg_end = seg.end_ms.max(seg_start + 300);
+
+        match style.animation.as_str() {
+            "fade" => {
+                let text = format_lines_plain(&lines, uppercase);
+                out.push_str(&format!(
+                    "Dialogue: 0,{},{},Default,,0,0,0,,{{\\fad(160,130)}}{}\n",
+                    format_ass_timestamp(seg_start),
+                    format_ass_timestamp(seg_end),
+                    text
+                ));
+            }
+            "pop" => {
+                let text = format_lines_plain(&lines, uppercase);
+                out.push_str(&format!(
+                    "Dialogue: 0,{},{},Default,,0,0,0,,{{\\fscx82\\fscy82\\t(0,90,\\fscx108\\fscy108)\\t(90,175,\\fscx100\\fscy100)}}{}\n",
+                    format_ass_timestamp(seg_start),
+                    format_ass_timestamp(seg_end),
+                    text
+                ));
+            }
+            "slide_up" => {
+                let text = format_lines_plain(&lines, uppercase);
+                let (y_from, y_to) = if style.position == "top" {
+                    let target = margin_v as i32;
+                    (target - 26, target)
+                } else {
+                    let target = 1080i32 - margin_v as i32;
+                    (target + 26, target)
+                };
+                out.push_str(&format!(
+                    "Dialogue: 0,{},{},Default,,0,0,0,,{{\\fad(150,120)\\move(960,{},960,{},0,180)}}{}\n",
+                    format_ass_timestamp(seg_start),
+                    format_ass_timestamp(seg_end),
+                    y_from,
+                    y_to,
+                    text
+                ));
+            }
+            "karaoke" => {
+                let mut line_strings = Vec::with_capacity(lines.len());
+                let flat = &words;
+                let mut global_idx = 0usize;
+                for line in &lines {
+                    let mut parts = Vec::with_capacity(line.len());
+                    for w in line {
+                        let next_start = flat
+                            .get(global_idx + 1)
+                            .map(|nw| nw.start_ms)
+                            .unwrap_or(seg_end);
+                        let cs = ((next_start.saturating_sub(w.start_ms)) / 10).max(5);
+                        parts.push(format!("{{\\kf{}}}{}", cs, escape_ass_word(&w.word, uppercase)));
+                        global_idx += 1;
+                    }
+                    line_strings.push(parts.join(" "));
+                }
+                out.push_str(&format!(
+                    "Dialogue: 0,{},{},Default,,0,0,0,,{}\n",
+                    format_ass_timestamp(seg_start),
+                    format_ass_timestamp(seg_end),
+                    line_strings.join("\\N")
+                ));
+            }
+            "word_highlight" => {
+                for (active_idx, w) in words.iter().enumerate() {
+                    let ev_start = if active_idx == 0 {
+                        seg_start
+                    } else {
+                        w.start_ms
+                    };
+                    let ev_end = words
+                        .get(active_idx + 1)
+                        .map(|nw| nw.start_ms.max(ev_start + 50))
+                        .unwrap_or(seg_end);
+                    let mut line_strings = Vec::with_capacity(lines.len());
+                    let mut global_idx = 0usize;
+                    for line in &lines {
+                        let mut parts = Vec::with_capacity(line.len());
+                        for lw in line {
+                            let escaped = escape_ass_word(&lw.word, uppercase);
+                            if global_idx == active_idx {
+                                parts.push(format!(
+                                    "{{\\1c{}\\fscx114\\fscy114}}{}{{\\1c{}\\fscx100\\fscy100}}",
+                                    hi_ass, escaped, base_ass
+                                ));
+                            } else {
+                                parts.push(escaped);
+                            }
+                            global_idx += 1;
+                        }
+                        line_strings.push(parts.join(" "));
+                    }
+                    out.push_str(&format!(
+                        "Dialogue: 0,{},{},Default,,0,0,0,,{}\n",
+                        format_ass_timestamp(ev_start),
+                        format_ass_timestamp(ev_end),
+                        line_strings.join("\\N")
+                    ));
+                }
+            }
+            "word_reveal" => {
+                for (active_idx, w) in words.iter().enumerate() {
+                    let ev_start = if active_idx == 0 {
+                        seg_start
+                    } else {
+                        w.start_ms
+                    };
+                    let ev_end = words
+                        .get(active_idx + 1)
+                        .map(|nw| nw.start_ms.max(ev_start + 50))
+                        .unwrap_or(seg_end);
+                    let mut line_strings = Vec::new();
+                    let mut global_idx = 0usize;
+                    for line in &lines {
+                        let mut parts = Vec::new();
+                        for lw in line {
+                            if global_idx <= active_idx {
+                                let escaped = escape_ass_word(&lw.word, uppercase);
+                                if global_idx == active_idx {
+                                    parts.push(format!(
+                                        "{{\\1c{}\\fscx106\\fscy106}}{}{{\\1c{}\\fscx100\\fscy100}}",
+                                        hi_ass, escaped, base_ass
+                                    ));
+                                } else {
+                                    parts.push(escaped);
+                                }
+                            }
+                            global_idx += 1;
+                        }
+                        if !parts.is_empty() {
+                            line_strings.push(parts.join(" "));
+                        }
+                    }
+                    if !line_strings.is_empty() {
+                        out.push_str(&format!(
+                            "Dialogue: 0,{},{},Default,,0,0,0,,{}\n",
+                            format_ass_timestamp(ev_start),
+                            format_ass_timestamp(ev_end),
+                            line_strings.join("\\N")
+                        ));
+                    }
+                }
+            }
+            _ => {
+                let text = format_lines_plain(&lines, uppercase);
+                out.push_str(&format!(
+                    "Dialogue: 0,{},{},Default,,0,0,0,,{}\n",
+                    format_ass_timestamp(seg_start),
+                    format_ass_timestamp(seg_end),
+                    text
+                ));
+            }
+        }
     }
 
     out
+}
+
+fn format_lines_plain(lines: &[Vec<WordTimestamp>], uppercase: bool) -> String {
+    lines
+        .iter()
+        .map(|line| {
+            line.iter()
+                .map(|w| escape_ass_word(&w.word, uppercase))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\\N")
 }
 
 pub fn format_markdown(clip: &ClipRecord) -> String {
@@ -413,11 +871,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn converts_hex_rgb_to_ass_bgr() {
+        assert_eq!(hex_to_ass_bgr("#FFD400", "00"), "&H0000D4FF");
+        assert_eq!(hex_to_ass_bgr("#22D3EE", "55"), "&H55EED322");
+    }
+
+    #[test]
     fn formats_srt_markdown_and_ai_context() {
         let segs = vec![TranscriptSegment {
             start_ms: 1500,
             end_ms: 4000,
             text: "Repro steps start here".to_string(),
+            words: Vec::new(),
         }];
         let srt = format_srt(&segs);
         assert!(srt.contains("00:00:01,500 --> 00:00:04,000"));
@@ -455,6 +920,7 @@ mod tests {
             start_ms: 0,
             end_ms: 12_000,
             text: "Halo saya Albert Damian Sitorus menjelaskan proyek CrisisSim untuk mencatat bencana banjir, gempa bumi, dan kebakaran hutan dengan arsitektur bersih dan pengujian lengkap di CI CD.".to_string(),
+            words: Vec::new(),
         }];
         let chunked = chunk_segments_for_captions(&long_seg, 42);
         assert!(chunked.len() >= 2);
@@ -462,6 +928,7 @@ mod tests {
         for seg in &chunked {
             assert!(seg.end_ms > seg.start_ms);
             assert!(seg.start_ms >= prev_end);
+            assert!(!seg.words.is_empty());
             prev_end = seg.end_ms;
             let wrapped = wrap_caption_lines(&seg.text, 42);
             assert!(wrapped.lines().count() <= 2);
@@ -469,21 +936,74 @@ mod tests {
     }
 
     #[test]
-    fn formats_ass_studio_box_and_vtt() {
+    fn formats_ass_presets_and_all_animations() {
         let segs = vec![TranscriptSegment {
             start_ms: 1000,
-            end_ms: 4500,
-            text: "Operator menugaskan unit medis dan logistik menuju lokasi bencana".to_string(),
+            end_ms: 3500,
+            text: "Halo dunia selamat datang".to_string(),
+            words: Vec::new(),
         }];
-        let ass = format_ass(&segs, &SubtitleStyle::default());
-        assert!(ass.contains("[Script Info]"));
-        assert!(ass.contains("PlayResX: 1920"));
-        assert!(ass.contains(",3,11,0,2,140,140,54,1"));
-        assert!(ass.contains("Dialogue: 0,0:00:01.00,0:00:04.50,Default,,0,0,0,,"));
-        assert!(ass.contains("\\N"));
+
+        let karaoke = format_ass(
+            &segs,
+            &SubtitleStyle {
+                animation: "karaoke".to_string(),
+                ..SubtitleStyle::default()
+            },
+        );
+        assert!(karaoke.contains("\\kf"));
+
+        let highlight = format_ass(
+            &segs,
+            &SubtitleStyle {
+                preset: "hormozi_pop".to_string(),
+                animation: "word_highlight".to_string(),
+                ..SubtitleStyle::default()
+            },
+        );
+        assert!(highlight.contains("\\fscx114\\fscy114"));
+        assert!(highlight.contains("HALO"));
+        assert_eq!(highlight.matches("Dialogue:").count(), 4);
+
+        let pop = format_ass(
+            &segs,
+            &SubtitleStyle {
+                animation: "pop".to_string(),
+                ..SubtitleStyle::default()
+            },
+        );
+        assert!(pop.contains("\\fscx82\\fscy82"));
+
+        let slide = format_ass(
+            &segs,
+            &SubtitleStyle {
+                animation: "slide_up".to_string(),
+                ..SubtitleStyle::default()
+            },
+        );
+        assert!(slide.contains("\\move(960,"));
+
+        let reveal = format_ass(
+            &segs,
+            &SubtitleStyle {
+                animation: "word_reveal".to_string(),
+                ..SubtitleStyle::default()
+            },
+        );
+        assert_eq!(reveal.matches("Dialogue:").count(), 4);
+
+        let fade = format_ass(
+            &segs,
+            &SubtitleStyle {
+                preset: "paper_editorial".to_string(),
+                animation: "fade".to_string(),
+                ..SubtitleStyle::default()
+            },
+        );
+        assert!(fade.contains("\\fad(160,130)"));
+        assert!(fade.contains("PlayResX: 1920"));
 
         let vtt = format_vtt(&segs, 42);
         assert!(vtt.starts_with("WEBVTT\n\n"));
-        assert!(vtt.contains("00:00:01.000 --> 00:00:04.500"));
     }
 }

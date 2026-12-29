@@ -6,10 +6,19 @@ use std::path::Path;
 use std::sync::Mutex;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WordTimestamp {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub word: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TranscriptSegment {
     pub start_ms: u64,
     pub end_ms: u64,
     pub text: String,
+    #[serde(default)]
+    pub words: Vec<WordTimestamp>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -537,6 +546,7 @@ mod tests {
                 start_ms: 0,
                 end_ms: 2500,
                 text: "Clicking submit triggers unhandled null pointer".to_string(),
+                words: Vec::new(),
             }],
             "manual",
         )

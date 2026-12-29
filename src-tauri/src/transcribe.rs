@@ -1,4 +1,4 @@
-use crate::db::TranscriptSegment;
+use crate::db::{TranscriptSegment, WordTimestamp};
 use crate::ffmpeg::extract_wav_for_stt;
 use crate::hardware::EffectiveRuntimeConfig;
 use serde::{Deserialize, Serialize};
@@ -165,10 +165,32 @@ pub fn parse_faster_whisper_event_line(line: &str) -> Option<FasterWhisperEvent>
             if text.is_empty() {
                 return None;
             }
+            let words = val
+                .get("words")
+                .and_then(|w| w.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| {
+                            let ws = item.get("start_ms")?.as_u64()?;
+                            let we = item.get("end_ms")?.as_u64()?;
+                            let word = item.get("word")?.as_str()?.trim();
+                            if word.is_empty() {
+                                return None;
+                            }
+                            Some(WordTimestamp {
+                                start_ms: ws,
+                                end_ms: we.max(ws + 40),
+                                word: word.to_string(),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             Some(FasterWhisperEvent::Segment(TranscriptSegment {
                 start_ms,
                 end_ms,
                 text: text.to_string(),
+                words,
             }))
         }
         _ => None,
@@ -205,15 +227,25 @@ cpu_threads = int(os.environ.get("CLIPCONTEXT_WHISPER_THREADS", "0") or "0")
 beam_size = max(1, int(os.environ.get("CLIPCONTEXT_WHISPER_BEAM", "2") or "2"))
 prompt = os.environ.get("CLIPCONTEXT_WHISPER_PROMPT", "").strip() or None
 
-def emit_caption(start_s, end_s, text):
+def emit_caption(start_s, end_s, text, word_items=None):
     clean = text.strip()
     if clean:
-        print(json.dumps({
+        payload = {
             "type": "segment",
             "start_ms": int(start_s * 1000),
             "end_ms": int(max(end_s, start_s + 0.35) * 1000),
             "text": clean,
-        }), flush=True)
+        }
+        if word_items:
+            payload["words"] = [
+                {
+                    "start_ms": int(w["start"] * 1000),
+                    "end_ms": int(max(w["end"], w["start"] + 0.04) * 1000),
+                    "word": w["word"],
+                }
+                for w in word_items
+            ]
+        print(json.dumps(payload), flush=True)
 
 def emit_chunks(seg, max_chars=82, max_dur=4.2):
     words = list(getattr(seg, "words", None) or [])
@@ -221,6 +253,7 @@ def emit_chunks(seg, max_chars=82, max_dur=4.2):
         emit_caption(seg.start, seg.end, seg.text)
         return
     buf = []
+    buf_items = []
     buf_len = 0
     buf_start = None
     prev_end = None
@@ -232,21 +265,22 @@ def emit_chunks(seg, max_chars=82, max_dur=4.2):
         next_len = buf_len + (1 if buf else 0) + len(wt)
         dur = (w.end - buf_start) if buf_start is not None else 0.0
         if buf and (next_len > max_chars or dur > max_dur or gap > 0.55):
-            emit_caption(buf_start, prev_end, " ".join(buf))
-            buf, buf_len, buf_start = [], 0, None
+            emit_caption(buf_start, prev_end, " ".join(buf), buf_items)
+            buf, buf_items, buf_len, buf_start = [], [], 0, None
         if buf_start is None:
             buf_start = w.start
         buf.append(wt)
+        buf_items.append({"start": w.start, "end": w.end, "word": wt})
         buf_len = buf_len + (1 if len(buf) > 1 else 0) + len(wt)
         prev_end = w.end
         if wt.endswith((".", "?", "!")) and buf_len >= 24:
-            emit_caption(buf_start, prev_end, " ".join(buf))
-            buf, buf_len, buf_start = [], 0, None
+            emit_caption(buf_start, prev_end, " ".join(buf), buf_items)
+            buf, buf_items, buf_len, buf_start = [], [], 0, None
         elif wt.endswith((",", ";")) and buf_len >= 46:
-            emit_caption(buf_start, prev_end, " ".join(buf))
-            buf, buf_len, buf_start = [], 0, None
+            emit_caption(buf_start, prev_end, " ".join(buf), buf_items)
+            buf, buf_items, buf_len, buf_start = [], [], 0, None
     if buf:
-        emit_caption(buf_start, prev_end, " ".join(buf))
+        emit_caption(buf_start, prev_end, " ".join(buf), buf_items)
 
 print(json.dumps({"type": "stage", "stage": "loading_model"}), flush=True)
 model = WhisperModel(model_name, device=device, compute_type="int8", cpu_threads=cpu_threads)
@@ -347,6 +381,7 @@ pub fn parse_srt(content: &str) -> Result<Vec<TranscriptSegment>, String> {
                 start_ms,
                 end_ms,
                 text,
+                words: Vec::new(),
             });
         }
     }
@@ -405,7 +440,7 @@ mod tests {
         assert_eq!(stage, Some(FasterWhisperEvent::Stage("loading_model".to_string())));
 
         let seg = parse_faster_whisper_event_line(
-            r#"{"type":"segment","start_ms":1200,"end_ms":3400,"text":"Halo dunia"}"#,
+            r#"{"type":"segment","start_ms":1200,"end_ms":3400,"text":"Halo dunia","words":[{"start_ms":1200,"end_ms":2000,"word":"Halo"},{"start_ms":2000,"end_ms":3400,"word":"dunia"}]}"#,
         );
         assert_eq!(
             seg,
@@ -413,6 +448,18 @@ mod tests {
                 start_ms: 1200,
                 end_ms: 3400,
                 text: "Halo dunia".to_string(),
+                words: vec![
+                    WordTimestamp {
+                        start_ms: 1200,
+                        end_ms: 2000,
+                        word: "Halo".to_string(),
+                    },
+                    WordTimestamp {
+                        start_ms: 2000,
+                        end_ms: 3400,
+                        word: "dunia".to_string(),
+                    },
+                ],
             }))
         );
 

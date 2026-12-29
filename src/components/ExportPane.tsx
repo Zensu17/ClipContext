@@ -3,6 +3,7 @@ import { Download, FileText, Film, FolderOpen, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { formatDuration } from "../lib/format";
+import { getPresetMeta, SUBTITLE_ANIMATIONS } from "../lib/subtitlePresets";
 import { isTauriRuntime, pickSubtitleSavePath } from "../lib/tauri";
 import type {
   ClipRecord,
@@ -36,12 +37,6 @@ interface ExportPaneProps {
   ) => Promise<string>;
   onOpenPath: (path: string) => Promise<void>;
 }
-
-const PRESET_LABELS: Record<SubtitleStyle["preset"], string> = {
-  studio_box: "Studio Box",
-  clean_outline: "Clean Outline",
-  minimal_cinema: "Minimal Cinema",
-};
 
 export function ExportPane({
   clip,
@@ -249,7 +244,8 @@ export function ExportPane({
               className="h-4 w-4"
             />
             <span>
-              Burn styled subtitles (.ass · {PRESET_LABELS[subtitleStyle.preset]})
+              Burn styled subtitles (.ass · {getPresetMeta(subtitleStyle.preset).label} ·{" "}
+              {SUBTITLE_ANIMATIONS.find((a) => a.id === subtitleStyle.animation)?.label ?? "Static"})
             </span>
           </label>
         </div>

@@ -671,6 +671,21 @@ async fn export_video_clip(
                     start_ms: s.start_ms.saturating_sub(offset_ms),
                     end_ms: s.end_ms.saturating_sub(offset_ms),
                     text: s.text.clone(),
+                    words: s
+                        .words
+                        .iter()
+                        .filter_map(|w| {
+                            if w.end_ms <= offset_ms {
+                                None
+                            } else {
+                                Some(db::WordTimestamp {
+                                    start_ms: w.start_ms.saturating_sub(offset_ms),
+                                    end_ms: w.end_ms.saturating_sub(offset_ms),
+                                    word: w.word.clone(),
+                                })
+                            }
+                        })
+                        .collect(),
                 })
             })
             .collect();

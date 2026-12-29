@@ -1,7 +1,14 @@
+export interface WordTimestamp {
+  start_ms: number;
+  end_ms: number;
+  word: string;
+}
+
 export interface TranscriptSegment {
   start_ms: number;
   end_ms: number;
   text: string;
+  words?: WordTimestamp[];
 }
 
 export interface ClipSummary {
@@ -98,18 +105,49 @@ export interface TranscribeProgress {
   segments_count: number;
 }
 
+export type SubtitlePresetId =
+  | "studio_box"
+  | "hormozi_pop"
+  | "tiktok_neon"
+  | "clean_outline"
+  | "minimal_cinema"
+  | "broadcast_ribbon"
+  | "high_contrast_yellow"
+  | "paper_editorial"
+  | "emerald_dev"
+  | "warm_amber_pill";
+
+export type SubtitleAnimationId =
+  | "none"
+  | "fade"
+  | "pop"
+  | "slide_up"
+  | "karaoke"
+  | "word_highlight"
+  | "word_reveal";
+
 export interface SubtitleStyle {
-  preset: "studio_box" | "clean_outline" | "minimal_cinema";
+  preset: SubtitlePresetId;
+  animation: SubtitleAnimationId;
   position: "bottom" | "lower_third" | "top";
   font_size: "sm" | "md" | "lg";
+  font_family: string;
+  text_color: string;
+  highlight_color: string;
+  uppercase: boolean;
   margin_v: number;
   max_chars_per_line: number;
 }
 
 export const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
   preset: "studio_box",
+  animation: "fade",
   position: "bottom",
   font_size: "md",
+  font_family: "Segoe UI",
+  text_color: "#FFFFFF",
+  highlight_color: "#FFD400",
+  uppercase: false,
   margin_v: 54,
   max_chars_per_line: 42,
 };

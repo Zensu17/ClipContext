@@ -15,6 +15,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { formatDuration, formatTimestamp, parseTimestampInput } from "../lib/format";
+import { SubtitleStyleStudio } from "./SubtitleStyleStudio";
 import { isTauriRuntime } from "../lib/tauri";
 import type {
   ClipRecord,
@@ -31,6 +32,7 @@ interface TranscriptPaneProps {
   currentTimeMs: number;
   busy: boolean;
   onSubtitleStyleChange: (next: SubtitleStyle) => void;
+  onReplayPreview: () => void;
   onSeek: (seconds: number) => void;
   onSaveTranscript: (segments: TranscriptSegment[]) => Promise<void>;
   onAutoSplit: (maxCharsPerLine: number) => Promise<void>;
@@ -53,6 +55,7 @@ export function TranscriptPane({
   currentTimeMs,
   busy,
   onSubtitleStyleChange,
+  onReplayPreview,
   onSeek,
   onSaveTranscript,
   onAutoSplit,
@@ -451,122 +454,11 @@ export function TranscriptPane({
         )}
       </section>
 
-      <section aria-label="Subtitle style and placement" className="studio-card space-y-3 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--text-secondary)" }}>
-            Subtitle Style & Placement (Live Preview + .ASS Export)
-          </h3>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div>
-            <span className="mb-1 block text-xs" style={{ color: "var(--text-secondary)" }}>
-              Preset
-            </span>
-            <select
-              aria-label="Subtitle preset"
-              value={subtitleStyle.preset}
-              onChange={(e) =>
-                onSubtitleStyleChange({
-                  ...subtitleStyle,
-                  preset: e.target.value as SubtitleStyle["preset"],
-                })
-              }
-              className="field-input min-h-[36px] w-full px-2.5 text-xs"
-            >
-              <option value="studio_box">Studio Box</option>
-              <option value="clean_outline">Clean Outline</option>
-              <option value="minimal_cinema">Minimal Cinema</option>
-            </select>
-          </div>
-
-          <div>
-            <span className="mb-1 block text-xs" style={{ color: "var(--text-secondary)" }}>
-              Position
-            </span>
-            <select
-              aria-label="Subtitle position"
-              value={subtitleStyle.position}
-              onChange={(e) =>
-                onSubtitleStyleChange({
-                  ...subtitleStyle,
-                  position: e.target.value as SubtitleStyle["position"],
-                })
-              }
-              className="field-input min-h-[36px] w-full px-2.5 text-xs"
-            >
-              <option value="bottom">Bottom Safe</option>
-              <option value="lower_third">Lower-Third Raised</option>
-              <option value="top">Top</option>
-            </select>
-          </div>
-
-          <div>
-            <span className="mb-1 block text-xs" style={{ color: "var(--text-secondary)" }}>
-              Font size
-            </span>
-            <select
-              aria-label="Subtitle font size"
-              value={subtitleStyle.font_size}
-              onChange={(e) =>
-                onSubtitleStyleChange({
-                  ...subtitleStyle,
-                  font_size: e.target.value as SubtitleStyle["font_size"],
-                })
-              }
-              className="field-input min-h-[36px] w-full px-2.5 text-xs"
-            >
-              <option value="sm">Small (36px)</option>
-              <option value="md">Medium (42px)</option>
-              <option value="lg">Large (48px)</option>
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="sub-margin" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
-              <span>Margin V</span>
-              <span className="font-mono-readout">{subtitleStyle.margin_v}px</span>
-            </label>
-            <input
-              id="sub-margin"
-              type="range"
-              min={24}
-              max={180}
-              step={2}
-              value={subtitleStyle.margin_v}
-              onChange={(e) =>
-                onSubtitleStyleChange({
-                  ...subtitleStyle,
-                  margin_v: Number(e.target.value),
-                })
-              }
-              className="studio-slider mt-1.5 w-full"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="sub-maxchars" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
-              <span>Max chars/line</span>
-              <span className="font-mono-readout">{subtitleStyle.max_chars_per_line}</span>
-            </label>
-            <input
-              id="sub-maxchars"
-              type="range"
-              min={28}
-              max={56}
-              step={2}
-              value={subtitleStyle.max_chars_per_line}
-              onChange={(e) =>
-                onSubtitleStyleChange({
-                  ...subtitleStyle,
-                  max_chars_per_line: Number(e.target.value),
-                })
-              }
-              className="studio-slider mt-1.5 w-full"
-            />
-          </div>
-        </div>
-      </section>
+      <SubtitleStyleStudio
+        style={subtitleStyle}
+        onChange={onSubtitleStyleChange}
+        onReplayPreview={onReplayPreview}
+      />
 
       <section aria-label="Caption segments" className="studio-card p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

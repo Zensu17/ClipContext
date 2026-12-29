@@ -1,6 +1,12 @@
-import { Eye, EyeOff, RotateCcw, Scissors } from "lucide-react";
-import { useMemo, useState } from "react";
-import { formatDuration, formatTimestamp, wrapCaptionLines } from "../lib/format";
+import { Eye, EyeOff, GripHorizontal, RotateCcw, Scissors } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { formatDuration, formatTimestamp } from "../lib/format";
+import {
+  getPresetMeta,
+  resolveSegmentWords,
+  splitBalancedWordLines,
+} from "../lib/subtitlePresets";
 import type { SubtitleStyle, TranscriptSegment } from "../types/clip";
 
 interface VideoStageProps {
@@ -10,11 +16,19 @@ interface VideoStageProps {
   currentTimeMs: number;
   segments: TranscriptSegment[];
   subtitleStyle: SubtitleStyle;
+  replayNonce: number;
   startSec: number;
   endSec: number;
   onTimeUpdateMs: (ms: number) => void;
   onTrimChange: (startSec: number, endSec: number) => void;
+  onMarginVChange: (marginV: number) => void;
 }
+
+const SAMPLE_PREVIEW_SEG: TranscriptSegment = {
+  start_ms: 0,
+  end_ms: 2400,
+  text: "Halo dunia, ini contoh animasi subtitle di ClipContext",
+};
 
 export function VideoStage({
   videoRef,
@@ -23,77 +37,178 @@ export function VideoStage({
   currentTimeMs,
   segments,
   subtitleStyle,
+  replayNonce,
   startSec,
   endSec,
   onTimeUpdateMs,
   onTrimChange,
+  onMarginVChange,
 }: VideoStageProps) {
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const [previewEnabled, setPreviewEnabled] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [replayTimeMs, setReplayTimeMs] = useState<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const dragStartRef = useRef<{ y: number; marginV: number } | null>(null);
+
   const totalSec = Math.max(0.1, durationMs / 1000);
 
-  const activeCaption = useMemo(() => {
-    if (!previewEnabled || segments.length === 0) return null;
+  // Smooth 60fps playhead loop only while video is playing so idle low-end laptops stay cool.
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    const tick = () => {
+      const el = videoRef.current;
+      if (el) {
+        onTimeUpdateMs(Math.round(el.currentTime * 1000));
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isPlaying, onTimeUpdateMs, videoRef]);
+
+  // Brief synthetic playback loop whenever the user clicks Replay Preview or changes preset/animation.
+  useEffect(() => {
+    if (replayNonce <= 0 || isPlaying) return;
+    const targetSeg =
+      segments.find((s) => currentTimeMs >= s.start_ms && currentTimeMs <= s.end_ms) ??
+      segments[0] ??
+      SAMPLE_PREVIEW_SEG;
+    const segDur = Math.max(1200, Math.min(3200, targetSeg.end_ms - targetSeg.start_ms));
+    const started = performance.now();
+    let rafId = 0;
+
+    const step = (now: number) => {
+      const elapsed = now - started;
+      if (elapsed <= segDur) {
+        setReplayTimeMs(targetSeg.start_ms + elapsed);
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        setReplayTimeMs(targetSeg.end_ms);
+      }
+    };
+    setReplayTimeMs(targetSeg.start_ms);
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [replayNonce]);
+
+  const effectiveTimeMs = replayTimeMs !== null && !isPlaying ? replayTimeMs : currentTimeMs;
+
+  const activeSegment = useMemo(() => {
+    if (!previewEnabled) return null;
     const hit = segments.find(
-      (s) => currentTimeMs >= s.start_ms && currentTimeMs <= s.end_ms && s.text.trim().length > 0,
+      (s) =>
+        effectiveTimeMs >= s.start_ms &&
+        effectiveTimeMs <= s.end_ms &&
+        s.text.trim().length > 0,
     );
-    if (!hit) return null;
-    return wrapCaptionLines(hit.text, subtitleStyle.max_chars_per_line);
-  }, [currentTimeMs, previewEnabled, segments, subtitleStyle.max_chars_per_line]);
+    if (hit) return hit;
+    if (replayTimeMs !== null && !isPlaying) {
+      return segments[0] ?? SAMPLE_PREVIEW_SEG;
+    }
+    return null;
+  }, [effectiveTimeMs, isPlaying, previewEnabled, replayTimeMs, segments]);
+
+  const wordLines = useMemo(() => {
+    if (!activeSegment) return [];
+    const words = resolveSegmentWords(activeSegment);
+    return splitBalancedWordLines(words, subtitleStyle.max_chars_per_line);
+  }, [activeSegment, subtitleStyle.max_chars_per_line]);
+
+  const presetMeta = getPresetMeta(subtitleStyle.preset);
 
   const overlayPositionStyle = useMemo<React.CSSProperties>(() => {
-    // Convert 1080p PlayRes margin_v into percentage height so preview matches FFmpeg ASS placement.
     const rawMargin =
       subtitleStyle.position === "lower_third"
         ? subtitleStyle.margin_v + 56
         : subtitleStyle.margin_v;
-    const pct = Math.max(3, Math.min(28, (rawMargin / 1080) * 100));
+    const pct = Math.max(3, Math.min(38, (rawMargin / 1080) * 100));
     if (subtitleStyle.position === "top") {
       return { top: `${pct}%` };
     }
     return { bottom: `${pct}%` };
   }, [subtitleStyle.margin_v, subtitleStyle.position]);
 
-  const captionStyleClass = useMemo<React.CSSProperties>(() => {
+  const boxStyle = useMemo<React.CSSProperties>(() => {
     const fontScale =
       subtitleStyle.font_size === "sm"
         ? "clamp(11px, 1.55vw, 15px)"
         : subtitleStyle.font_size === "lg"
-          ? "clamp(14px, 2.05vw, 21px)"
-          : "clamp(12px, 1.8vw, 18px)";
-
-    if (subtitleStyle.preset === "clean_outline") {
-      return {
-        fontSize: fontScale,
-        fontWeight: 600,
-        color: "#ffffff",
-        background: "transparent",
-        textShadow:
-          "0 1px 3px rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.85), 1px 1px 0 #111, -1px -1px 0 #111, 1px -1px 0 #111, -1px 1px 0 #111",
-        padding: "2px 8px",
-      };
-    }
-
-    if (subtitleStyle.preset === "minimal_cinema") {
-      return {
-        fontSize: fontScale,
-        fontWeight: 400,
-        color: "#f2efe9",
-        background: "transparent",
-        textShadow: "0 1px 4px rgba(0,0,0,0.92), 0 0 2px rgba(0,0,0,0.85)",
-        padding: "2px 8px",
-      };
-    }
+          ? "clamp(14px, 2.15vw, 22px)"
+          : "clamp(12px, 1.85vw, 18px)";
+    const isBox = presetMeta.backgroundCss !== "transparent";
 
     return {
+      fontFamily: subtitleStyle.font_family || presetMeta.fontFamily,
       fontSize: fontScale,
-      fontWeight: 500,
-      color: "#ffffff",
-      background: "rgba(16, 16, 18, 0.78)",
-      padding: "5px 12px",
-      borderRadius: "6px",
-      boxShadow: "0 2px 8px rgba(0,0,0,0.35)",
+      fontWeight: presetMeta.fontWeight,
+      color: subtitleStyle.text_color || presetMeta.textColor,
+      background: presetMeta.backgroundCss,
+      textShadow: presetMeta.textShadow,
+      textTransform: subtitleStyle.uppercase ? "uppercase" : "none",
+      padding: isBox ? "5px 14px" : "2px 8px",
+      borderRadius: isBox ? "7px" : "0px",
     };
-  }, [subtitleStyle.font_size, subtitleStyle.preset]);
+  }, [presetMeta, subtitleStyle]);
+
+  const motionProps = useMemo(() => {
+    const ease: [number, number, number, number] = [0.23, 1, 0.32, 1];
+    switch (subtitleStyle.animation) {
+      case "fade":
+        return {
+          initial: { opacity: 0 },
+          animate: { opacity: 1 },
+          exit: { opacity: 0 },
+          transition: { duration: 0.16, ease },
+        };
+      case "pop":
+        return {
+          initial: { opacity: 0, scale: 0.84 },
+          animate: { opacity: 1, scale: 1 },
+          exit: { opacity: 0, scale: 0.94 },
+          transition: { type: "spring" as const, duration: 0.28, bounce: 0.28 },
+        };
+      case "slide_up":
+        return {
+          initial: { opacity: 0, y: subtitleStyle.position === "top" ? -14 : 14 },
+          animate: { opacity: 1, y: 0 },
+          exit: { opacity: 0, y: subtitleStyle.position === "top" ? -8 : 8 },
+          transition: { duration: 0.2, ease },
+        };
+      default:
+        return {
+          initial: { opacity: 1 },
+          animate: { opacity: 1 },
+          exit: { opacity: 0 },
+          transition: { duration: 0.08 },
+        };
+    }
+  }, [subtitleStyle.animation, subtitleStyle.position]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragging(true);
+    dragStartRef.current = { y: e.clientY, marginV: subtitleStyle.margin_v };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragging || !dragStartRef.current || !stageRef.current) return;
+    const stageHeight = Math.max(120, stageRef.current.getBoundingClientRect().height);
+    const deltaPx = e.clientY - dragStartRef.current.y;
+    const delta1080 = (deltaPx / stageHeight) * 1080;
+    const nextMargin =
+      subtitleStyle.position === "top"
+        ? dragStartRef.current.marginV + delta1080
+        : dragStartRef.current.marginV - delta1080;
+    onMarginVChange(Math.round(Math.max(24, Math.min(220, nextMargin))));
+  };
+
+  const handlePointerUp = () => {
+    setDragging(false);
+    dragStartRef.current = null;
+  };
 
   const trimStartPct = Math.max(0, Math.min(100, (startSec / totalSec) * 100));
   const trimEndPct = Math.max(trimStartPct, Math.min(100, (endSec / totalSec) * 100));
@@ -109,9 +224,16 @@ export function VideoStage({
     onTrimChange(startSec, Number(next.toFixed(1)));
   };
 
+  const activeWordKey = (startMs: number, endMs: number) => {
+    if (effectiveTimeMs < startMs) return "future";
+    if (effectiveTimeMs <= endMs) return "active";
+    return "past";
+  };
+
   return (
     <div className="space-y-3">
       <div
+        ref={stageRef}
         className="relative aspect-video w-full overflow-hidden rounded-[12px] border"
         style={{
           backgroundColor: "var(--bg-stage)",
@@ -126,9 +248,16 @@ export function VideoStage({
             className="h-full w-full"
             width={1280}
             height={720}
+            onPlay={() => {
+              setReplayTimeMs(null);
+              setIsPlaying(true);
+            }}
+            onPause={() => setIsPlaying(false)}
+            onEnded={() => setIsPlaying(false)}
             onTimeUpdate={(e) => {
-              const ms = Math.round(e.currentTarget.currentTime * 1000);
-              onTimeUpdateMs(ms);
+              if (!isPlaying) {
+                onTimeUpdateMs(Math.round(e.currentTarget.currentTime * 1000));
+              }
             }}
           />
         ) : (
@@ -140,20 +269,69 @@ export function VideoStage({
           </div>
         )}
 
-        {activeCaption && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 flex justify-center px-[7%]"
-            style={overlayPositionStyle}
-          >
-            <span
-              className="whitespace-pre-line text-center leading-snug"
-              style={captionStyleClass}
+        <AnimatePresence mode="wait">
+          {activeSegment && wordLines.length > 0 && (
+            <motion.div
+              key={`${activeSegment.start_ms}-${subtitleStyle.animation}-${replayNonce}`}
+              {...motionProps}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              title="Drag vertically to reposition subtitle"
+              className="absolute inset-x-0 flex cursor-grab justify-center px-[7%] select-none active:cursor-grabbing"
+              style={overlayPositionStyle}
             >
-              {activeCaption}
-            </span>
-          </div>
-        )}
+              <div className="relative text-center leading-snug" style={boxStyle}>
+                {dragging && (
+                  <span
+                    className="absolute -top-5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded bg-black/80 px-1.5 py-0.5 font-mono-readout text-[10px] text-white"
+                  >
+                    <GripHorizontal className="h-3 w-3" aria-hidden="true" />
+                    {subtitleStyle.margin_v}px
+                  </span>
+                )}
+                {wordLines.map((line, lineIdx) => (
+                  <div key={lineIdx} className="flex flex-wrap justify-center gap-x-[0.28em]">
+                    {line.map((w, wordIdx) => {
+                      const state = activeWordKey(w.start_ms, w.end_ms);
+                      if (subtitleStyle.animation === "word_reveal" && state === "future") {
+                        return null;
+                      }
+                      const isWordHighlight =
+                        subtitleStyle.animation === "word_highlight" && state === "active";
+                      const isKaraokeLit =
+                        subtitleStyle.animation === "karaoke" &&
+                        (state === "active" || state === "past");
+                      const isRevealPop =
+                        subtitleStyle.animation === "word_reveal" && state === "active";
+
+                      return (
+                        <span
+                          key={`${w.start_ms}-${wordIdx}`}
+                          className="inline-block transition-transform duration-100"
+                          style={{
+                            color:
+                              isWordHighlight || isKaraokeLit || isRevealPop
+                                ? subtitleStyle.highlight_color
+                                : undefined,
+                            transform: isWordHighlight
+                              ? "scale(1.13)"
+                              : isRevealPop
+                                ? "scale(1.06)"
+                                : "scale(1)",
+                          }}
+                        >
+                          {w.word}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       <div className="studio-card space-y-2.5 p-3">

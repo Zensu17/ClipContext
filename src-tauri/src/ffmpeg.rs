@@ -665,8 +665,13 @@ mod tests {
                 start_ms: 0,
                 end_ms: 1000,
                 text: "ClipContext Studio Box subtitle test".to_string(),
+                words: Vec::new(),
             }],
-            &crate::export::SubtitleStyle::default(),
+            &crate::export::SubtitleStyle {
+                preset: "hormozi_pop".to_string(),
+                animation: "word_highlight".to_string(),
+                ..crate::export::SubtitleStyle::default()
+            },
         );
         std::fs::write(&ass_file, ass_content).expect("write ass");
 
