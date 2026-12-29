@@ -235,6 +235,22 @@ export function App() {
     };
   }, [inTauri, selectedId]);
 
+  useEffect(() => {
+    if (!inTauri) return;
+    const onFocus = () => {
+      void refreshClips(searchQuery, activeTag);
+      if (selectedId) {
+        void getClip(selectedId)
+          .then((record) => {
+            if (record) setSelectedClip(record);
+          })
+          .catch(() => undefined);
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [inTauri, refreshClips, searchQuery, activeTag, selectedId]);
+
   const handleStartRecording = async (title: string, tags: string, audioDevice: string | null) => {
     if (!inTauri) {
       setGlobalError("Screen recording requires launching ClipContext via npm run tauri dev.");
