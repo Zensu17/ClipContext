@@ -876,6 +876,31 @@ pub fn generate_thumbnail(video_path: &Path, thumb_path: &Path, duration_ms: i64
 }
 
 pub fn extract_wav_for_stt(video_path: &Path, wav_path: &Path) -> Result<(), String> {
+    // Pre-clean audio (cut sub-80Hz rumble + ultrasonic hiss + normalize speech volume) for Whisper accuracy.
+    let cleaned = command_hidden("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(video_path)
+        .args([
+            "-vn",
+            "-af",
+            "highpass=f=80,lowpass=f=7800,dynaudnorm=f=150:g=15",
+            "-acodec",
+            "pcm_s16le",
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
+            "-y",
+        ])
+        .arg(wav_path)
+        .output()
+        .map_err(|e| format!("Failed to extract audio with FFmpeg: {}", e))?;
+
+    if cleaned.status.success() {
+        return Ok(());
+    }
+
+    // Fallback without audio filter graph for unusual codecs/containers.
     let out = command_hidden("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-i"])
         .arg(video_path)

@@ -21,6 +21,10 @@ pub struct HardwareProfile {
     pub available_encoders: Vec<String>,
     pub preferred_encoder: String,
     pub recommended_tier: String,
+    #[serde(default)]
+    pub cuda_whisper_ready: bool,
+    #[serde(default)]
+    pub cached_whisper_models: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -67,6 +71,77 @@ pub struct PerformanceConfigBundle {
     pub effective: EffectiveRuntimeConfig,
 }
 
+pub fn detect_cuda_whisper_ready() -> bool {
+    let script = r#"
+import os, sys
+try:
+    import nvidia.cublas, nvidia.cudnn
+    for m in (nvidia.cublas, nvidia.cudnn):
+        for p in getattr(m, "__path__", []):
+            d = os.path.join(p, "bin")
+            if os.path.isdir(d) and hasattr(os, "add_dll_directory"):
+                os.add_dll_directory(d)
+                os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+except Exception:
+    pass
+try:
+    import ctranslate2
+    count = ctranslate2.get_cuda_device_count()
+    if count <= 0:
+        sys.exit(1)
+    import importlib.util
+    if importlib.util.find_spec("nvidia.cublas") is None:
+        import ctypes
+        ctypes.CDLL("cublas64_12.dll")
+    sys.exit(0)
+except Exception:
+    sys.exit(1)
+"#;
+    command_hidden("python")
+        .args(["-c", script])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+pub fn detect_cached_whisper_models() -> Vec<String> {
+    let mut found = Vec::new();
+    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else {
+        return found;
+    };
+    let hub_dir = std::path::PathBuf::from(home)
+        .join(".cache")
+        .join("huggingface")
+        .join("hub");
+    let Ok(entries) = std::fs::read_dir(hub_dir) else {
+        return found;
+    };
+    let known = [
+        ("large-v3-turbo", "large-v3-turbo"),
+        ("turbo", "large-v3-turbo"),
+        ("medium", "medium"),
+        ("small", "small"),
+        ("base", "base"),
+        ("tiny", "tiny"),
+    ];
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if !name.starts_with("models--") || !name.contains("whisper") {
+            continue;
+        }
+        for (needle, label) in known {
+            if name.contains(needle) {
+                if !found.iter().any(|m: &String| m == label) {
+                    found.push(label.to_string());
+                }
+                break;
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 pub fn detect_hardware_profile() -> HardwareProfile {
     let logical_cores = detect_logical_cores();
     let total_ram_gb = detect_total_ram_gb();
@@ -74,6 +149,8 @@ pub fn detect_hardware_profile() -> HardwareProfile {
     let preferred_encoder = pick_preferred_encoder(&available_encoders);
     let has_hw_encoder = preferred_encoder != "libx264";
     let recommended_tier = recommend_tier(logical_cores, total_ram_gb, has_hw_encoder);
+    let cuda_whisper_ready = detect_cuda_whisper_ready();
+    let cached_whisper_models = detect_cached_whisper_models();
 
     HardwareProfile {
         logical_cores,
@@ -81,6 +158,8 @@ pub fn detect_hardware_profile() -> HardwareProfile {
         available_encoders,
         preferred_encoder,
         recommended_tier,
+        cuda_whisper_ready,
+        cached_whisper_models,
     }
 }
 
@@ -238,7 +317,11 @@ pub fn resolve_runtime_config(
             0,
             "fast".to_string(),
             19,
-            "small".to_string(),
+            if hw.cuda_whisper_ready {
+                "large-v3-turbo".to_string()
+            } else {
+                "small".to_string()
+            },
             cores.saturating_sub(1).max(4),
             5,
             false,
@@ -251,20 +334,27 @@ pub fn resolve_runtime_config(
             23,
             "small".to_string(),
             cores.saturating_sub(2).max(2),
-            2,
+            if hw.cuda_whisper_ready { 3 } else { 2 },
             false,
         ),
     };
 
     let whisper_model = match settings.whisper_model.trim() {
         "" | "auto" => default_whisper_model,
-        m @ ("tiny" | "base" | "small" | "medium") => m.to_string(),
+        m @ ("tiny" | "base" | "small" | "medium" | "large-v3-turbo") => m.to_string(),
         _ => default_whisper_model,
     };
 
     let whisper_device = match settings.whisper_device.trim().to_ascii_lowercase().as_str() {
         "cuda" => "cuda".to_string(),
-        _ => "cpu".to_string(),
+        "cpu" => "cpu".to_string(),
+        _ => {
+            if hw.cuda_whisper_ready && tier != "eco" {
+                "cuda".to_string()
+            } else {
+                "cpu".to_string()
+            }
+        }
     };
 
     EffectiveRuntimeConfig {
@@ -295,6 +385,8 @@ mod tests {
             available_encoders: vec!["libx264".to_string()],
             preferred_encoder: "libx264".to_string(),
             recommended_tier: recommend_tier(4, 4.0, false),
+            cuda_whisper_ready: false,
+            cached_whisper_models: vec!["base".to_string()],
         };
         assert_eq!(low_hw.recommended_tier, "eco");
         let low_cfg = resolve_runtime_config(&low_hw, &PerformanceSettings::default());
@@ -302,6 +394,7 @@ mod tests {
         assert_eq!(low_cfg.record_fps, 24);
         assert_eq!(low_cfg.record_scale_height, Some(720));
         assert_eq!(low_cfg.whisper_model, "base");
+        assert_eq!(low_cfg.whisper_device, "cpu");
         assert_eq!(low_cfg.whisper_beam_size, 1);
         assert!(low_cfg.reduced_effects);
 
@@ -311,6 +404,8 @@ mod tests {
             available_encoders: vec!["h264_qsv".to_string(), "libx264".to_string()],
             preferred_encoder: "h264_qsv".to_string(),
             recommended_tier: recommend_tier(8, 12.0, true),
+            cuda_whisper_ready: false,
+            cached_whisper_models: vec!["small".to_string()],
         };
         assert_eq!(mid_hw.recommended_tier, "balanced");
         let mid_cfg = resolve_runtime_config(&mid_hw, &PerformanceSettings::default());
@@ -329,6 +424,8 @@ mod tests {
             ],
             preferred_encoder: "h264_nvenc".to_string(),
             recommended_tier: recommend_tier(12, 19.7, true),
+            cuda_whisper_ready: true,
+            cached_whisper_models: vec!["large-v3-turbo".to_string()],
         };
         assert_eq!(high_hw.recommended_tier, "studio");
         let high_cfg = resolve_runtime_config(&high_hw, &PerformanceSettings::default());
@@ -336,6 +433,8 @@ mod tests {
         assert_eq!(high_cfg.encoder, "h264_nvenc");
         assert_eq!(high_cfg.record_fps, 60);
         assert_eq!(high_cfg.quality_crf, 19);
+        assert_eq!(high_cfg.whisper_model, "large-v3-turbo");
+        assert_eq!(high_cfg.whisper_device, "cuda");
         assert_eq!(high_cfg.whisper_beam_size, 5);
         assert!(!high_cfg.reduced_effects);
     }
@@ -348,6 +447,8 @@ mod tests {
             available_encoders: vec!["h264_nvenc".to_string(), "libx264".to_string()],
             preferred_encoder: "h264_nvenc".to_string(),
             recommended_tier: "studio".to_string(),
+            cuda_whisper_ready: true,
+            cached_whisper_models: vec![],
         };
         let settings = PerformanceSettings {
             profile: "eco".to_string(),

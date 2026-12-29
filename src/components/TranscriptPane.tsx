@@ -1,8 +1,10 @@
 import { listen } from "@tauri-apps/api/event";
 import {
+  BookmarkPlus,
   ChevronLeft,
   ChevronRight,
   Copy,
+  Eraser,
   LocateFixed,
   Plus,
   Replace,
@@ -18,6 +20,12 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { buildAiPolishPrompt, parseAiPolishJson } from "../lib/aiPolish";
 import { formatDuration, formatTimestamp, parseTimestampInput } from "../lib/format";
+import {
+  buildChaptersText,
+  GLOSSARY_PRESETS,
+  removeFillersFromSegments,
+  STT_LANGUAGES,
+} from "../lib/transcriptHelpers";
 import { useEditorStore } from "../store/useEditorStore";
 import { SubtitleStyleStudio } from "./SubtitleStyleStudio";
 import { isTauriRuntime } from "../lib/tauri";
@@ -51,6 +59,14 @@ interface EditableSegment {
 
 const PAGE_SIZE = 30;
 
+function readInitialGlossary(): string {
+  try {
+    return localStorage.getItem("clipcontext-glossary") ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export function TranscriptPane({
   clip,
   sttStatus,
@@ -65,8 +81,8 @@ export function TranscriptPane({
   onTranscribeLocal,
 }: TranscriptPaneProps) {
   const [rows, setRows] = useState<EditableSegment[]>([]);
-  const [language, setLanguage] = useState("auto");
-  const [glossary, setGlossary] = useState("");
+  const [language, setLanguage] = useState("id");
+  const [glossary, setGlossary] = useState(readInitialGlossary);
   const [transcribing, setTranscribing] = useState(false);
   const [progress, setProgress] = useState<TranscribeProgress | null>(null);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; message: string } | null>(null);
@@ -263,6 +279,71 @@ export function TranscriptPane({
     toast.success(`Applied ${result.segments.length} AI-polished captions.`);
   };
 
+  const handleRemoveFillers = () => {
+    const current: TranscriptSegment[] = rows
+      .map((r) => ({
+        start_ms: parseTimestampInput(r.start) ?? 0,
+        end_ms: parseTimestampInput(r.end) ?? 0,
+        text: r.text,
+      }))
+      .filter((s) => s.text.trim().length > 0);
+    const { segments: cleaned, removedCount } = removeFillersFromSegments(current);
+    if (removedCount === 0) {
+      toast.info("Tidak ada kata pengisi (ehh/emm/umm/anu) yang ditemukan.");
+      return;
+    }
+    setRows(
+      cleaned.map((seg) => ({
+        start: formatTimestamp(seg.start_ms),
+        end: formatTimestamp(seg.end_ms),
+        text: seg.text,
+      })),
+    );
+    toast.success(`Menghapus ${removedCount} kata pengisi. Klik Simpan Transkrip untuk menyimpan.`);
+  };
+
+  const handleCopyChapters = async () => {
+    const current: TranscriptSegment[] = rows
+      .map((r) => ({
+        start_ms: parseTimestampInput(r.start) ?? 0,
+        end_ms: parseTimestampInput(r.end) ?? 0,
+        text: r.text.trim(),
+      }))
+      .filter((s) => s.text.length > 0);
+    const text = buildChaptersText(current);
+    if (!text) {
+      toast.info("Belum ada transkrip untuk dibuat chapter.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success("Daftar chapter YouTube disalin ke clipboard.");
+    } catch (err) {
+      toast.error(String(err));
+    }
+  };
+
+  const handleAppendGlossary = (terms: string) => {
+    const existing = glossary
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const existingLower = new Set(existing.map((s) => s.toLowerCase()));
+    for (const t of terms.split(",").map((s) => s.trim())) {
+      if (t && !existingLower.has(t.toLowerCase())) {
+        existing.push(t);
+        existingLower.add(t.toLowerCase());
+      }
+    }
+    const next = existing.join(", ");
+    setGlossary(next);
+    try {
+      localStorage.setItem("clipcontext-glossary", next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const handleTranscribe = async () => {
     setFeedback(null);
     setTranscribing(true);
@@ -338,9 +419,11 @@ export function TranscriptPane({
             disabled={busy || transcribing}
             className="field-input min-h-[38px] px-2.5 text-xs"
           >
-            <option value="auto">Auto detect</option>
-            <option value="id">Indonesian</option>
-            <option value="en">English</option>
+            {STT_LANGUAGES.map((lang) => (
+              <option key={lang.code} value={lang.code}>
+                {lang.label}
+              </option>
+            ))}
           </select>
 
           <button
@@ -402,6 +485,28 @@ export function TranscriptPane({
 
           <button
             type="button"
+            onClick={handleRemoveFillers}
+            disabled={busy || rows.length === 0}
+            title="Hapus kata pengisi seperti ehh, emm, umm, anu"
+            className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
+          >
+            <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
+            Hapus Filler
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCopyChapters()}
+            disabled={busy || rows.length === 0}
+            title="Salin daftar chapter timestamp untuk YouTube / catatan"
+            className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
+          >
+            <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+            Chapter YT
+          </button>
+
+          <button
+            type="button"
             onClick={handleAddRow}
             disabled={busy}
             className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
@@ -421,16 +526,37 @@ export function TranscriptPane({
           </button>
         </div>
 
-        <div>
-          <label htmlFor="stt-glossary" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-            Technical glossary (optional prompt for Whisper accuracy)
-          </label>
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="stt-glossary" className="block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+              Kamus Istilah Teknis (membantu akurasi Whisper untuk istilah campur Inggris)
+            </label>
+            <div className="flex flex-wrap items-center gap-1">
+              {GLOSSARY_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handleAppendGlossary(preset.terms)}
+                  className="control-surface min-h-[24px] px-2 text-[10px] font-medium"
+                >
+                  + {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <input
             id="stt-glossary"
             type="text"
             value={glossary}
-            onChange={(e) => setGlossary(e.target.value)}
-            placeholder="Example: CrisisSim, Spring Boot, Vaadin, PostgreSQL, JDBC, JaCoCo, SonarQube, Jenkins"
+            onChange={(e) => {
+              setGlossary(e.target.value);
+              try {
+                localStorage.setItem("clipcontext-glossary", e.target.value);
+              } catch {
+                // ignore storage errors
+              }
+            }}
+            placeholder="Contoh: CrisisSim, Spring Boot, PostgreSQL, JDBC, JaCoCo, SonarQube, Jenkins"
             className="field-input min-h-[36px] w-full px-3 text-xs"
           />
         </div>

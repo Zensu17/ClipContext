@@ -210,6 +210,17 @@ where
     // Load FFmpeg's 16kHz mono pcm_s16le WAV directly so PyAV 19+ metadata_errors mismatch is bypassed.
     let script = r#"
 import json, os, sys, wave
+# Register pip-installed NVIDIA CUDA 12 / cuDNN DLL directories on Windows (namespace packages have __path__, not __file__).
+try:
+    import nvidia.cublas, nvidia.cudnn
+    for _m in (nvidia.cublas, nvidia.cudnn):
+        for _p in getattr(_m, "__path__", []):
+            _d = os.path.join(_p, "bin")
+            if os.path.isdir(_d) and hasattr(os, "add_dll_directory"):
+                os.add_dll_directory(_d)
+                os.environ["PATH"] = _d + os.pathsep + os.environ.get("PATH", "")
+except Exception:
+    pass
 import numpy as np
 from faster_whisper import WhisperModel
 wav = sys.argv[1]
@@ -283,9 +294,28 @@ def emit_chunks(seg, max_chars=82, max_dur=4.2):
         emit_caption(buf_start, prev_end, " ".join(buf), buf_items)
 
 print(json.dumps({"type": "stage", "stage": "loading_model"}), flush=True)
-model = WhisperModel(model_name, device=device, compute_type="int8", cpu_threads=cpu_threads)
+model = None
+if device == "cuda":
+    try:
+        model = WhisperModel(model_name, device="cuda", compute_type="int8_float16")
+    except Exception:
+        model = None
+        device = "cpu"
+if model is None:
+    model = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=cpu_threads)
 print(json.dumps({"type": "stage", "stage": "transcribing"}), flush=True)
-segments, _ = model.transcribe(audio, language=lang, vad_filter=True, beam_size=beam_size, initial_prompt=prompt, word_timestamps=True)
+segments, _ = model.transcribe(
+    audio,
+    language=lang,
+    vad_filter=True,
+    vad_parameters={"min_silence_duration_ms": 500, "speech_pad_ms": 250},
+    condition_on_previous_text=False,
+    temperature=[0.0, 0.2, 0.4],
+    no_speech_threshold=0.6,
+    beam_size=beam_size,
+    initial_prompt=prompt,
+    word_timestamps=True,
+)
 for s in segments:
     emit_chunks(s)
 "#;
