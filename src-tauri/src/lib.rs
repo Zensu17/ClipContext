@@ -6,9 +6,12 @@ mod paths;
 mod transcribe;
 
 use db::{ClipRecord, ClipSummary, Database, NewClipInput, TranscriptSegment};
-use export::{format_ai_context, format_srt, write_markdown_file};
+use export::{
+    chunk_segments_for_captions, format_ai_context, format_ass, format_srt_wrapped, format_vtt,
+    write_markdown_file, SubtitleStyle,
+};
 use ffmpeg::{
-    check_ffmpeg, export_clip, generate_thumbnail, list_audio_devices, probe_media,
+    check_ffmpeg, export_clip_with_progress, generate_thumbnail, list_audio_devices, probe_media,
     start_recording as spawn_recording, stop_recording as finish_recording, FfmpegStatus,
     RecordingSession,
 };
@@ -20,7 +23,8 @@ use paths::AppPaths;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 use transcribe::{detect_stt_engine, parse_srt, transcribe_clip_with_progress, SttEngineStatus};
 
@@ -33,11 +37,31 @@ pub struct TranscribeProgress {
     pub segments_count: usize,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportProgressEvent {
+    pub clip_id: String,
+    pub stage: String,
+    pub current_ms: u64,
+    pub total_ms: u64,
+    pub percent: f32,
+    pub speed: String,
+    pub encoder: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SubtitleExportProgressEvent {
+    pub clip_id: String,
+    pub format: String,
+    pub stage: String,
+    pub output_path: Option<String>,
+}
+
 pub struct AppState {
     pub db: Database,
     pub paths: AppPaths,
     pub active_recording: Mutex<Option<RecordingSession>>,
     pub hardware: Mutex<Option<HardwareProfile>>,
+    pub active_export_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -405,6 +429,7 @@ fn import_srt(
 async fn transcribe_clip_local(
     id: String,
     language: String,
+    initial_prompt: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<ClipRecord, String> {
@@ -428,7 +453,7 @@ async fn transcribe_clip_local(
             &language,
             &temp_dir,
             &config,
-            None,
+            initial_prompt.as_deref(),
             |stage, current_ms, count| {
                 let _ = app.emit(
                     "transcribe-progress",
@@ -455,11 +480,163 @@ async fn transcribe_clip_local(
 }
 
 #[tauri::command]
+fn auto_split_transcript(
+    id: String,
+    max_chars_per_line: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<ClipRecord, String> {
+    let clip = state
+        .db
+        .get_clip(&id)?
+        .ok_or_else(|| format!("Clip not found: {}", id))?;
+    if clip.transcript_segments.is_empty() {
+        return Err("Clip has no transcript segments to split.".to_string());
+    }
+    let chunked = chunk_segments_for_captions(
+        &clip.transcript_segments,
+        max_chars_per_line.unwrap_or(42),
+    );
+    let status = if clip.transcript_status == "ready" {
+        "ready"
+    } else {
+        "manual"
+    };
+    let mut updated = state.db.update_transcript(&id, &chunked, status)?;
+    let md_path = write_markdown_file(&updated, &state.paths.markdown_dir)?;
+    let md_str = md_path.to_string_lossy().to_string();
+    state.db.set_markdown_path(&id, &md_str)?;
+    updated.markdown_path = Some(md_str);
+    Ok(updated)
+}
+
+#[tauri::command]
+fn cancel_export(state: State<'_, AppState>) -> Result<bool, String> {
+    let guard = state
+        .active_export_cancel
+        .lock()
+        .map_err(|_| "Export cancel lock poisoned".to_string())?;
+    if let Some(flag) = guard.as_ref() {
+        flag.store(true, Ordering::Relaxed);
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+async fn export_subtitle_file(
+    id: String,
+    format: String,
+    style: Option<SubtitleStyle>,
+    destination_path: Option<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let clip = state
+        .db
+        .get_clip(&id)?
+        .ok_or_else(|| format!("Clip not found: {}", id))?;
+    if clip.transcript_segments.is_empty() {
+        return Err("Cannot export subtitles: clip has no transcript segments.".to_string());
+    }
+
+    let fmt = format.trim().to_ascii_lowercase();
+    let ext = match fmt.as_str() {
+        "ass" => "ass",
+        "vtt" => "vtt",
+        "srt" => "srt",
+        other => return Err(format!("Unsupported subtitle format: {}", other)),
+    };
+
+    let _ = app.emit(
+        "subtitle-export-progress",
+        SubtitleExportProgressEvent {
+            clip_id: id.clone(),
+            format: ext.to_string(),
+            stage: "formatting".to_string(),
+            output_path: None,
+        },
+    );
+
+    let sub_style = style.unwrap_or_default();
+    let output_path = match destination_path
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+    {
+        Some(custom) => PathBuf::from(custom),
+        None => {
+            let slug = make_clip_slug(&clip.title);
+            let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+            state
+                .paths
+                .exports_dir
+                .join(format!("{}-{}.{}", slug, stamp, ext))
+        }
+    };
+
+    let segments = clip.transcript_segments;
+    let ext_owned = ext.to_string();
+    let clip_id_evt = id.clone();
+    let out_for_worker = output_path.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let content = match ext_owned.as_str() {
+            "ass" => format_ass(&segments, &sub_style),
+            "vtt" => format_vtt(&segments, sub_style.max_chars_per_line),
+            _ => format_srt_wrapped(&segments, sub_style.max_chars_per_line),
+        };
+        if let Some(parent) = out_for_worker.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&out_for_worker, content)
+            .map_err(|e| format!("Failed to write subtitle file: {}", e))
+    })
+    .await
+    .map_err(|e| format!("Subtitle export task failed: {}", e))??;
+
+    let out_str = output_path.to_string_lossy().to_string();
+    let _ = app.emit(
+        "subtitle-export-progress",
+        SubtitleExportProgressEvent {
+            clip_id: clip_id_evt,
+            format: ext.to_string(),
+            stage: "done".to_string(),
+            output_path: Some(out_str.clone()),
+        },
+    );
+    Ok(out_str)
+}
+
+fn make_clip_slug(title: &str) -> String {
+    let safe_slug: String = title
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .chars()
+        .take(40)
+        .collect();
+    if safe_slug.is_empty() {
+        "clip".to_string()
+    } else {
+        safe_slug
+    }
+}
+
+#[tauri::command]
 async fn export_video_clip(
     id: String,
     start_sec: f64,
     end_sec: Option<f64>,
     burn_subtitles: bool,
+    subtitle_style: Option<SubtitleStyle>,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let clip = state
@@ -471,31 +648,22 @@ async fn export_video_clip(
         return Err(format!("Source video file missing: {}", clip.file_path));
     }
 
-    let safe_slug: String = clip
-        .title
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
-        .collect::<String>()
-        .trim_matches('-')
-        .chars()
-        .take(40)
-        .collect();
-    let slug = if safe_slug.is_empty() { "clip" } else { &safe_slug };
+    let slug = make_clip_slug(&clip.title);
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     let output_path = state
         .paths
         .exports_dir
         .join(format!("{}-{}.mp4", slug, stamp));
 
-    let temp_srt = if burn_subtitles {
+    let temp_ass = if burn_subtitles {
         if clip.transcript_segments.is_empty() {
             return Err("Cannot burn subtitles: clip has no transcript segments.".to_string());
         }
+        let offset_ms = (start_sec.max(0.0) * 1000.0).round() as u64;
         let shifted: Vec<TranscriptSegment> = clip
             .transcript_segments
             .iter()
             .filter_map(|s| {
-                let offset_ms = (start_sec.max(0.0) * 1000.0).round() as u64;
                 if s.end_ms <= offset_ms {
                     return None;
                 }
@@ -506,37 +674,102 @@ async fn export_video_clip(
                 })
             })
             .collect();
-        let srt_file = state
+        let ass_file = state
             .paths
             .exports_dir
-            .join(format!("temp_{}.srt", uuid::Uuid::new_v4()));
-        std::fs::write(&srt_file, format_srt(&shifted))
-            .map_err(|e| format!("Failed to write temporary subtitle file: {}", e))?;
-        Some(srt_file)
+            .join(format!("temp_{}.ass", uuid::Uuid::new_v4()));
+        let style = subtitle_style.unwrap_or_default();
+        std::fs::write(&ass_file, format_ass(&shifted, &style))
+            .map_err(|e| format!("Failed to write temporary ASS subtitle file: {}", e))?;
+        Some(ass_file)
     } else {
         None
     };
 
     let config = resolve_effective_config(&state).await?.effective;
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    {
+        let mut guard = state
+            .active_export_cancel
+            .lock()
+            .map_err(|_| "Export cancel lock poisoned".to_string())?;
+        *guard = Some(cancel_flag.clone());
+    }
+
+    let total_ms = match end_sec {
+        Some(end) if end > start_sec => ((end - start_sec.max(0.0)) * 1000.0).round() as u64,
+        _ => (clip.duration_ms.max(0) as u64).saturating_sub((start_sec.max(0.0) * 1000.0).round() as u64),
+    };
+
+    let _ = app.emit(
+        "export-progress",
+        ExportProgressEvent {
+            clip_id: id.clone(),
+            stage: "starting".to_string(),
+            current_ms: 0,
+            total_ms,
+            percent: 0.0,
+            speed: String::new(),
+            encoder: config.encoder.clone(),
+        },
+    );
+
     let output_for_worker = output_path.clone();
+    let clip_id_evt = id.clone();
+    let app_for_worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let res = export_clip(
+        let res = export_clip_with_progress(
             &input,
             &output_for_worker,
             start_sec.max(0.0),
             end_sec,
-            temp_srt.as_deref(),
+            temp_ass.as_deref(),
+            total_ms,
             &config,
+            &cancel_flag,
+            |upd| {
+                let _ = app_for_worker.emit(
+                    "export-progress",
+                    ExportProgressEvent {
+                        clip_id: clip_id_evt.clone(),
+                        stage: "encoding".to_string(),
+                        current_ms: upd.current_ms,
+                        total_ms: upd.total_ms,
+                        percent: upd.percent,
+                        speed: upd.speed,
+                        encoder: upd.encoder,
+                    },
+                );
+            },
         );
-        if let Some(srt_file) = temp_srt {
-            let _ = std::fs::remove_file(srt_file);
+        if let Some(ass_file) = temp_ass {
+            let _ = std::fs::remove_file(ass_file);
         }
         res
     })
     .await
     .map_err(|e| format!("Export video task failed: {}", e))?;
 
-    result?;
+    {
+        if let Ok(mut guard) = state.active_export_cancel.lock() {
+            *guard = None;
+        }
+    }
+
+    let used_encoder = result?;
+    let _ = app.emit(
+        "export-progress",
+        ExportProgressEvent {
+            clip_id: id,
+            stage: "done".to_string(),
+            current_ms: total_ms,
+            total_ms,
+            percent: 100.0,
+            speed: String::new(),
+            encoder: used_encoder,
+        },
+    );
+
     Ok(output_path.to_string_lossy().to_string())
 }
 
@@ -606,6 +839,7 @@ pub fn run() {
             paths,
             active_recording: Mutex::new(None),
             hardware: Mutex::new(None),
+            active_export_cancel: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             get_environment_status,
@@ -619,9 +853,12 @@ pub fn run() {
             import_video,
             update_clip_meta,
             save_transcript,
+            auto_split_transcript,
             import_srt,
             transcribe_clip_local,
             export_video_clip,
+            cancel_export,
+            export_subtitle_file,
             get_ai_context_text,
             delete_clip,
             open_path_in_explorer,

@@ -1,8 +1,10 @@
 use crate::hardware::EffectiveRuntimeConfig;
 use serde::{Deserialize, Serialize};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "windows")]
@@ -332,33 +334,102 @@ pub fn extract_wav_for_stt(video_path: &Path, wav_path: &Path) -> Result<(), Str
     Ok(())
 }
 
+#[derive(Debug, Clone)]
+pub struct ExportProgressUpdate {
+    pub current_ms: u64,
+    pub total_ms: u64,
+    pub percent: f32,
+    pub speed: String,
+    pub encoder: String,
+}
+
+pub fn export_clip_with_progress<F>(
+    input_path: &Path,
+    output_path: &Path,
+    start_sec: f64,
+    end_sec: Option<f64>,
+    subtitle_path: Option<&Path>,
+    total_duration_ms: u64,
+    config: &EffectiveRuntimeConfig,
+    cancel_flag: &Arc<AtomicBool>,
+    mut on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(ExportProgressUpdate),
+{
+    let first_try = run_export_once_streaming(
+        input_path,
+        output_path,
+        start_sec,
+        end_sec,
+        subtitle_path,
+        total_duration_ms,
+        config,
+        &config.encoder,
+        cancel_flag,
+        &mut on_progress,
+    );
+    if first_try.is_ok() || cancel_flag.load(Ordering::Relaxed) || config.encoder == "libx264" {
+        return first_try.map(|_| config.encoder.clone());
+    }
+    // Retry once with software libx264 if a hardware encoder fails at runtime.
+    run_export_once_streaming(
+        input_path,
+        output_path,
+        start_sec,
+        end_sec,
+        subtitle_path,
+        total_duration_ms,
+        config,
+        "libx264",
+        cancel_flag,
+        &mut on_progress,
+    )
+    .map(|_| "libx264".to_string())
+}
+
+#[cfg(test)]
 pub fn export_clip(
     input_path: &Path,
     output_path: &Path,
     start_sec: f64,
     end_sec: Option<f64>,
-    srt_path: Option<&Path>,
+    subtitle_path: Option<&Path>,
     config: &EffectiveRuntimeConfig,
 ) -> Result<(), String> {
-    let first_try = run_export_once(input_path, output_path, start_sec, end_sec, srt_path, config, &config.encoder);
-    if first_try.is_ok() || config.encoder == "libx264" {
-        return first_try;
-    }
-    // Retry once with software libx264 if a hardware encoder fails at runtime.
-    run_export_once(input_path, output_path, start_sec, end_sec, srt_path, config, "libx264")
+    let cancel = Arc::new(AtomicBool::new(false));
+    export_clip_with_progress(
+        input_path,
+        output_path,
+        start_sec,
+        end_sec,
+        subtitle_path,
+        1000,
+        config,
+        &cancel,
+        |_| {},
+    )
+    .map(|_| ())
 }
 
-fn run_export_once(
+#[allow(clippy::too_many_arguments)]
+fn run_export_once_streaming<F>(
     input_path: &Path,
     output_path: &Path,
     start_sec: f64,
     end_sec: Option<f64>,
-    srt_path: Option<&Path>,
+    subtitle_path: Option<&Path>,
+    total_duration_ms: u64,
     config: &EffectiveRuntimeConfig,
     encoder: &str,
-) -> Result<(), String> {
+    cancel_flag: &Arc<AtomicBool>,
+    on_progress: &mut F,
+) -> Result<(), String>
+where
+    F: FnMut(ExportProgressUpdate),
+{
     let mut cmd = command_hidden("ffmpeg");
-    cmd.args(["-hide_banner", "-loglevel", "error"]);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats"]);
 
     if start_sec > 0.0 {
         cmd.args(["-ss", &format!("{:.3}", start_sec)]);
@@ -373,17 +444,27 @@ fn run_export_once(
         }
     }
 
-    if let Some(srt) = srt_path {
-        let parent = srt
+    if let Some(sub) = subtitle_path {
+        let parent = sub
             .parent()
             .ok_or_else(|| "Subtitle path has no parent directory.".to_string())?;
-        let file_name = srt
+        let file_name = sub
             .file_name()
             .and_then(|n| n.to_str())
             .ok_or_else(|| "Subtitle filename is not valid UTF-8.".to_string())?;
+        let is_ass = sub
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("ass"))
+            .unwrap_or(false);
+        let filter = if is_ass {
+            format!("ass='{}'", file_name)
+        } else {
+            format!("subtitles='{}'", file_name)
+        };
         // Set cwd to subtitle parent so libass sees a plain filename without Windows drive-letter escaping.
         cmd.current_dir(parent);
-        cmd.args(["-vf", &format!("subtitles='{}'", file_name)]);
+        cmd.args(["-vf", &filter]);
     }
 
     push_video_encoder_args(
@@ -396,15 +477,94 @@ fn run_export_once(
     );
 
     cmd.args(["-c:a", "aac", "-movflags", "+faststart", "-y"])
-        .arg(output_path);
+        .arg(output_path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
-    let out = cmd
-        .output()
+    let mut child = cmd
+        .spawn()
         .map_err(|e| format!("Failed to run FFmpeg export: {}", e))?;
 
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("FFmpeg export failed: {}", stderr.trim()));
+    let stderr_handle = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = String::new();
+            let _ = pipe.read_to_string(&mut buf);
+            buf
+        })
+    });
+
+    let mut current_ms = 0u64;
+    let mut speed = String::new();
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+
+    if let Some(stdout) = child.stdout.take() {
+        for line in BufReader::new(stdout).lines() {
+            if cancel_flag.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(output_path);
+                return Err("Export cancelled.".to_string());
+            }
+
+            let Ok(line) = line else {
+                continue;
+            };
+            let trimmed = line.trim();
+            if let Some(val) = trimmed.strip_prefix("out_time_us=") {
+                if let Ok(us) = val.parse::<u64>() {
+                    current_ms = us / 1000;
+                }
+            } else if let Some(val) = trimmed.strip_prefix("out_time_ms=") {
+                if let Ok(ms_or_us) = val.parse::<u64>() {
+                    // FFmpeg prints microseconds for out_time_ms on most builds.
+                    current_ms = ms_or_us / 1000;
+                }
+            } else if let Some(val) = trimmed.strip_prefix("speed=") {
+                speed = val.trim().to_string();
+            } else if trimmed == "progress=continue" || trimmed == "progress=end" {
+                let is_end = trimmed == "progress=end";
+                if is_end || last_emit.elapsed() >= Duration::from_millis(120) {
+                    let pct = if is_end {
+                        100.0
+                    } else if total_duration_ms > 0 {
+                        ((current_ms as f32 / total_duration_ms as f32) * 100.0).clamp(0.0, 99.5)
+                    } else {
+                        0.0
+                    };
+                    on_progress(ExportProgressUpdate {
+                        current_ms: if is_end && total_duration_ms > 0 {
+                            total_duration_ms
+                        } else {
+                            current_ms
+                        },
+                        total_ms: total_duration_ms,
+                        percent: pct,
+                        speed: speed.clone(),
+                        encoder: encoder.to_string(),
+                    });
+                    last_emit = Instant::now();
+                }
+            }
+        }
+    }
+
+    if cancel_flag.load(Ordering::Relaxed) {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_file(output_path);
+        return Err("Export cancelled.".to_string());
+    }
+
+    let status = child
+        .wait()
+        .map_err(|e| format!("Failed while waiting for FFmpeg export: {}", e))?;
+    let stderr_text = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    if !status.success() {
+        let _ = std::fs::remove_file(output_path);
+        return Err(format!("FFmpeg export failed: {}", stderr_text.trim()));
     }
     Ok(())
 }
@@ -497,6 +657,35 @@ mod tests {
         assert!(out_mp4.exists());
         let out_probe = probe_media(&out_mp4).expect("probe exported");
         assert!(out_probe.duration_ms >= 700);
+
+        let ass_file = temp_dir.join("subs.ass");
+        let ass_out = temp_dir.join("exported_ass.mp4");
+        let ass_content = crate::export::format_ass(
+            &[crate::db::TranscriptSegment {
+                start_ms: 0,
+                end_ms: 1000,
+                text: "ClipContext Studio Box subtitle test".to_string(),
+            }],
+            &crate::export::SubtitleStyle::default(),
+        );
+        std::fs::write(&ass_file, ass_content).expect("write ass");
+
+        let mut progress_hits = 0usize;
+        let cancel = Arc::new(AtomicBool::new(false));
+        export_clip_with_progress(
+            &src_mp4,
+            &ass_out,
+            0.0,
+            Some(1.0),
+            Some(&ass_file),
+            1000,
+            &test_cfg,
+            &cancel,
+            |_| progress_hits += 1,
+        )
+        .expect("export with ass");
+        assert!(ass_out.exists());
+        assert!(progress_hits >= 1);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

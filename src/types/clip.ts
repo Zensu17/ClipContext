@@ -97,3 +97,36 @@ export interface TranscribeProgress {
   total_ms: number;
   segments_count: number;
 }
+
+export interface SubtitleStyle {
+  preset: "studio_box" | "clean_outline" | "minimal_cinema";
+  position: "bottom" | "lower_third" | "top";
+  font_size: "sm" | "md" | "lg";
+  margin_v: number;
+  max_chars_per_line: number;
+}
+
+export const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
+  preset: "studio_box",
+  position: "bottom",
+  font_size: "md",
+  margin_v: 54,
+  max_chars_per_line: 42,
+};
+
+export interface ExportProgressEvent {
+  clip_id: string;
+  stage: "starting" | "encoding" | "done" | string;
+  current_ms: number;
+  total_ms: number;
+  percent: number;
+  speed: string;
+  encoder: string;
+}
+
+export interface SubtitleExportProgressEvent {
+  clip_id: string;
+  format: "srt" | "ass" | "vtt" | string;
+  stage: "formatting" | "done" | string;
+  output_path: string | null;
+}

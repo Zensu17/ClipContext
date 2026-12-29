@@ -1,5 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
   ClipRecord,
   ClipSummary,
@@ -7,6 +7,7 @@ import type {
   PerformanceConfigBundle,
   PerformanceSettings,
   RecordingStatus,
+  SubtitleStyle,
   TranscriptSegment,
 } from "../types/clip";
 
@@ -114,11 +115,23 @@ export async function importSrt(id: string, srtPath: string): Promise<ClipRecord
   return invoke<ClipRecord>("import_srt", { id, srtPath });
 }
 
+export async function autoSplitTranscript(
+  id: string,
+  maxCharsPerLine = 42,
+): Promise<ClipRecord> {
+  return invoke<ClipRecord>("auto_split_transcript", { id, maxCharsPerLine });
+}
+
 export async function transcribeClipLocal(
   id: string,
   language: string,
+  initialPrompt?: string,
 ): Promise<ClipRecord> {
-  return invoke<ClipRecord>("transcribe_clip_local", { id, language });
+  return invoke<ClipRecord>("transcribe_clip_local", {
+    id,
+    language,
+    initialPrompt: initialPrompt?.trim() || null,
+  });
 }
 
 export async function exportVideoClip(
@@ -126,12 +139,43 @@ export async function exportVideoClip(
   startSec: number,
   endSec: number | null,
   burnSubtitles: boolean,
+  subtitleStyle?: SubtitleStyle,
 ): Promise<string> {
   return invoke<string>("export_video_clip", {
     id,
     startSec,
     endSec,
     burnSubtitles,
+    subtitleStyle: subtitleStyle ?? null,
+  });
+}
+
+export async function cancelExport(): Promise<boolean> {
+  return invoke<boolean>("cancel_export");
+}
+
+export async function pickSubtitleSavePath(
+  defaultFileName: string,
+  format: "srt" | "ass" | "vtt",
+): Promise<string | null> {
+  const selected = await save({
+    defaultPath: defaultFileName,
+    filters: [{ name: format.toUpperCase(), extensions: [format] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function exportSubtitleFile(
+  id: string,
+  format: "srt" | "ass" | "vtt",
+  style?: SubtitleStyle,
+  destinationPath?: string | null,
+): Promise<string> {
+  return invoke<string>("export_subtitle_file", {
+    id,
+    format,
+    style: style ?? null,
+    destinationPath: destinationPath ?? null,
   });
 }
 
