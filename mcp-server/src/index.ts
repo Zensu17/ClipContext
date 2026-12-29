@@ -261,6 +261,31 @@ server.tool(
         }),
       )
       .optional(),
+    filter_preset: z
+      .enum(["none", "vivid", "cinematic", "bw", "warm", "cool", "bright_boost"])
+      .optional(),
+    brightness: z.number().min(-0.3).max(0.3).optional(),
+    contrast: z.number().min(0.5).max(1.8).optional(),
+    saturation: z.number().min(0).max(2.2).optional(),
+    fade_in_sec: z.number().min(0).max(3).optional(),
+    fade_out_sec: z.number().min(0).max(3).optional(),
+    flip_h: z.boolean().optional(),
+    rotate_deg: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
+    watermark_text: z.string().max(64).optional(),
+    watermark_position: z
+      .enum(["top_left", "top_right", "bottom_left", "bottom_right"])
+      .optional(),
+    audio_gain_db: z.number().min(-12).max(12).optional(),
+    mute_audio: z.boolean().optional(),
+    markers: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          time_ms: z.number().int().min(0),
+          label: z.string().max(64),
+        }),
+      )
+      .optional(),
   },
   async ({ clip_id, ...patch }) => {
     try {

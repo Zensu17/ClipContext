@@ -1,4 +1,5 @@
 import {
+  Camera,
   ChevronLeft,
   ChevronRight,
   Eye,
@@ -17,12 +18,14 @@ import {
 import { motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { formatDuration, formatTimestamp } from "../lib/format";
 import {
   getPresetMeta,
   resolveSegmentWords,
   splitBalancedWordLines,
 } from "../lib/subtitlePresets";
+import { buildCssVideoFilter, buildCssVideoTransform } from "../lib/videoFilters";
 import { useEditorStore } from "../store/useEditorStore";
 import { StudioSlider } from "./StudioControls";
 import type {
@@ -137,9 +140,9 @@ export function VideoStage({
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
-    el.muted = muted;
+    el.muted = muted || Boolean(edits.mute_audio);
     el.volume = Math.max(0, Math.min(1, volume));
-  }, [muted, volume, videoRef]);
+  }, [edits.mute_audio, muted, volume, videoRef]);
 
   // Smooth 60fps playhead loop ONLY while playing, with live cut-skipping.
   useEffect(() => {
@@ -334,6 +337,35 @@ export function VideoStage({
     setPlayheadMs(nextMs);
   };
 
+  const handleCaptureFrame = () => {
+    const el = videoRef.current;
+    if (!el || el.videoWidth === 0 || el.videoHeight === 0) {
+      toast.info("Video frame is not ready yet.");
+      return;
+    }
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = el.videoWidth;
+      canvas.height = el.videoHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.filter = buildCssVideoFilter(edits);
+      if (edits.flip_h) {
+        ctx.translate(canvas.width, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(el, 0, 0, canvas.width, canvas.height);
+      const url = canvas.toDataURL("image/png");
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `clipcontext-frame-${Math.round(el.currentTime * 1000)}ms.png`;
+      a.click();
+      toast.success("Frame snapshot saved as PNG!");
+    } catch (err) {
+      toast.error(`Snapshot failed: ${String(err)}`);
+    }
+  };
+
   const handleToggleFullscreen = () => {
     const target = outerRef.current;
     if (!target) return;
@@ -439,6 +471,18 @@ export function VideoStage({
       ? "object-cover"
       : "object-contain";
 
+  const cssFilter = buildCssVideoFilter(edits);
+  const cssTransform = buildCssVideoTransform(edits);
+  const wmText = (edits.watermark_text ?? "").trim();
+  const wmPosClass =
+    edits.watermark_position === "top_left"
+      ? "top-2.5 left-2.5"
+      : edits.watermark_position === "bottom_left"
+        ? "bottom-2.5 left-2.5"
+        : edits.watermark_position === "bottom_right"
+          ? "bottom-2.5 right-2.5"
+          : "top-2.5 right-2.5";
+
   return (
     <div ref={outerRef} data-tour="stage" className="studio-card flex shrink-0 flex-col overflow-hidden">
       {/* Top status bar */}
@@ -504,6 +548,10 @@ export function VideoStage({
               tabIndex={-1}
               preload="metadata"
               className={`h-full w-full ${videoFitClass}`}
+              style={{
+                filter: cssFilter !== "none" ? cssFilter : undefined,
+                transform: cssTransform !== "none" ? cssTransform : undefined,
+              }}
               width={1280}
               height={720}
               onPlay={() => {
@@ -524,6 +572,16 @@ export function VideoStage({
               style={{ color: "var(--text-secondary)" }}
             >
               {t("stage.desktopOnlyPlayback")}
+            </div>
+          )}
+
+          {/* Live watermark preview */}
+          {wmText && (
+            <div
+              aria-hidden="true"
+              className={`pointer-events-none absolute z-[6] rounded bg-black/50 px-2 py-0.5 text-[11px] font-medium text-white/90 ${wmPosClass}`}
+            >
+              {wmText}
             </div>
           )}
 
@@ -657,14 +715,14 @@ export function VideoStage({
           backgroundColor: "var(--bg-surface)",
         }}
       >
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={togglePlay}
             disabled={!videoUrl}
             aria-label={isPlaying ? "Pause video" : "Play video"}
             title="Play / Pause (Space)"
-            className="btn-accent flex h-8 w-8 items-center justify-center rounded-full"
+            className="btn-accent flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px]"
           >
             {isPlaying ? (
               <Pause className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
@@ -679,7 +737,7 @@ export function VideoStage({
             disabled={!videoUrl}
             aria-label="Back 5 seconds"
             title="-5s (J / Left)"
-            className="control-surface flex h-7 w-7 items-center justify-center"
+            className="control-surface flex h-7 w-7 shrink-0 items-center justify-center"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -690,7 +748,7 @@ export function VideoStage({
             disabled={!videoUrl}
             aria-label="Forward 5 seconds"
             title="+5s (L / Right)"
-            className="control-surface flex h-7 w-7 items-center justify-center"
+            className="control-surface flex h-7 w-7 shrink-0 items-center justify-center"
           >
             <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -701,7 +759,7 @@ export function VideoStage({
             disabled={!videoUrl}
             aria-label="Previous frame"
             title="-1 frame"
-            className="control-surface flex h-7 w-7 items-center justify-center"
+            className="control-surface flex h-7 w-7 shrink-0 items-center justify-center"
           >
             <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -712,26 +770,26 @@ export function VideoStage({
             disabled={!videoUrl}
             aria-label="Next frame"
             title="+1 frame"
-            className="control-surface flex h-7 w-7 items-center justify-center"
+            className="control-surface flex h-7 w-7 shrink-0 items-center justify-center"
           >
             <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
 
-          <span className="font-mono-readout ml-1.5 text-xs" style={{ color: "var(--text-secondary)" }}>
+          <span className="font-mono-readout ml-1.5 whitespace-nowrap text-xs" style={{ color: "var(--text-secondary)" }}>
             <span style={{ color: "var(--text-primary)" }}>{formatTimestamp(playheadMs)}</span>
             {" / "}
             {formatDuration(durationMs)}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {hasCuts && (
             <button
               type="button"
               onClick={() => setPreviewCuts(!previewCuts)}
               aria-pressed={previewCuts}
               title={t("stage.skipCutsTooltip")}
-              className={`flex min-h-[28px] items-center gap-1 px-2 text-[11px] font-medium ${
+              className={`flex min-h-[28px] shrink-0 items-center gap-1 px-2 text-[11px] font-medium ${
                 previewCuts ? "btn-accent" : "control-surface"
               }`}
             >
@@ -744,7 +802,7 @@ export function VideoStage({
             aria-label="Playback speed"
             value={edits.speed}
             onChange={(e) => onSpeedChange(Number(e.target.value))}
-            className="field-input font-mono-readout min-h-[28px] px-1.5 text-[11px]"
+            className="field-input font-mono-readout min-h-[28px] shrink-0 px-1.5 text-[11px]"
           >
             {SPEED_STEPS.map((spd) => (
               <option key={spd} value={spd}>
@@ -753,14 +811,14 @@ export function VideoStage({
             ))}
           </select>
 
-          <div className="flex items-center gap-1">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => setMuted((m) => !m)}
-              aria-label={muted ? "Unmute" : "Mute"}
-              className="control-surface flex h-7 w-7 items-center justify-center"
+              aria-label={muted || edits.mute_audio ? "Unmute" : "Mute"}
+              className="control-surface flex h-7 w-7 shrink-0 items-center justify-center"
             >
-              {muted || volume === 0 ? (
+              {muted || edits.mute_audio || volume === 0 ? (
                 <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
               ) : (
                 <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -771,21 +829,32 @@ export function VideoStage({
               min={0}
               max={1}
               step={0.05}
-              value={muted ? 0 : volume}
+              value={muted || edits.mute_audio ? 0 : volume}
               onValueChange={(v) => {
                 setVolume(v);
                 if (v > 0 && muted) setMuted(false);
               }}
-              className="hidden w-16 sm:flex"
+              className="hidden w-20 shrink-0 sm:flex"
             />
           </div>
+
+          <button
+            type="button"
+            onClick={handleCaptureFrame}
+            disabled={!videoUrl}
+            aria-label="Save frame snapshot PNG"
+            title="Snapshot current frame (PNG)"
+            className="control-surface flex h-7 w-7 shrink-0 items-center justify-center"
+          >
+            <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
 
           <button
             type="button"
             onClick={handleToggleFullscreen}
             aria-label="Fullscreen"
             title="Fullscreen"
-            className="control-surface flex h-7 w-7 items-center justify-center"
+            className="control-surface flex h-7 w-7 shrink-0 items-center justify-center"
           >
             <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
           </button>

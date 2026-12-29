@@ -597,11 +597,17 @@ where
     }
 
     let eco = config.tier == "eco";
-    let (target_w, target_h) = target_dimensions(&edits.aspect_ratio, probe.width, probe.height, eco);
+    let (src_w, src_h) = if edits.rotate_deg == 90 || edits.rotate_deg == 270 {
+        (probe.height, probe.width)
+    } else {
+        (probe.width, probe.height)
+    };
+    let (target_w, target_h) = target_dimensions(&edits.aspect_ratio, src_w, src_h, eco);
 
     let mut graph_parts: Vec<String> = Vec::new();
     let mut v_label: String;
     let mut a_label: Option<String> = None;
+    let use_audio = probe.has_audio && !edits.mute_audio;
 
     if ranges.len() == 1 {
         let r = &ranges[0];
@@ -612,7 +618,7 @@ where
             s, e, speed
         ));
         v_label = "[vcut]".to_string();
-        if probe.has_audio {
+        if use_audio {
             let atempo = build_atempo_chain(speed);
             graph_parts.push(format!(
                 "[0:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS,{}[acut]",
@@ -630,7 +636,7 @@ where
                 "[0:v]trim=start={:.3}:end={:.3},setpts=(PTS-STARTPTS)/{:.4}[v{}]",
                 s, e, speed, idx
             ));
-            if probe.has_audio {
+            if use_audio {
                 graph_parts.push(format!(
                     "[0:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS,{}[a{}]",
                     s, e, atempo, idx
@@ -640,7 +646,7 @@ where
                 concat_inputs.push_str(&format!("[v{}]", idx));
             }
         }
-        if probe.has_audio {
+        if use_audio {
             graph_parts.push(format!(
                 "{}concat=n={}:v=1:a=1[vcut][acut]",
                 concat_inputs,
@@ -683,6 +689,22 @@ where
         v_label = next_v;
     }
 
+    // Orientation (flip / rotate) before aspect-ratio framing.
+    let mut orient_filters: Vec<String> = Vec::new();
+    if edits.flip_h {
+        orient_filters.push("hflip".to_string());
+    }
+    match edits.rotate_deg {
+        90 => orient_filters.push("transpose=1".to_string()),
+        180 => orient_filters.push("transpose=2,transpose=2".to_string()),
+        270 => orient_filters.push("transpose=2".to_string()),
+        _ => {}
+    }
+    if !orient_filters.is_empty() {
+        graph_parts.push(format!("{}{}[vorient]", v_label, orient_filters.join(",")));
+        v_label = "[vorient]".to_string();
+    }
+
     // Aspect ratio framing + even dimension normalization.
     if edits.aspect_ratio != "original" {
         if edits.crop_mode == "crop_center" {
@@ -703,6 +725,70 @@ where
             v_label
         ));
         v_label = "[vframe]".to_string();
+    }
+
+    // Color grading (preset + manual EQ adjustments).
+    let (base_b, base_c, base_s): (f32, f32, f32) = match edits.filter_preset.as_str() {
+        "vivid" => (0.03, 1.12, 1.32),
+        "cinematic" => (-0.04, 1.18, 0.85),
+        "bw" => (0.02, 1.16, 0.0),
+        "warm" => (0.04, 1.05, 1.20),
+        "cool" => (0.01, 1.08, 0.90),
+        "bright_boost" => (0.10, 1.06, 1.08),
+        _ => (0.0, 1.0, 1.0),
+    };
+    let eff_b = (base_b + edits.brightness).clamp(-0.3, 0.3);
+    let eff_c = (base_c * edits.contrast).clamp(0.5, 1.8);
+    let eff_s = (base_s * edits.saturation).clamp(0.0, 2.2);
+    if eff_b.abs() >= 0.005 || (eff_c - 1.0).abs() >= 0.01 || (eff_s - 1.0).abs() >= 0.01 {
+        graph_parts.push(format!(
+            "{}eq=brightness={:.3}:contrast={:.3}:saturation={:.3}[veq]",
+            v_label, eff_b, eff_c, eff_s
+        ));
+        v_label = "[veq]".to_string();
+    }
+
+    // Brand watermark (drawtext).
+    let wm_raw = edits.watermark_text.trim();
+    if !wm_raw.is_empty() {
+        let wm_escaped = wm_raw
+            .replace('\\', "\\\\")
+            .replace(':', "\\:")
+            .replace('\'', "\\'");
+        let (wx, wy) = match edits.watermark_position.as_str() {
+            "top_left" => ("24", "24"),
+            "bottom_left" => ("24", "h-th-24"),
+            "bottom_right" => ("w-tw-24", "h-th-24"),
+            _ => ("w-tw-24", "24"),
+        };
+        let font_opt = if Path::new("C:\\Windows\\Fonts\\segoeui.ttf").exists() {
+            "fontfile='C\\:/Windows/Fonts/segoeui.ttf':"
+        } else {
+            ""
+        };
+        let fsize = (target_h / 36).clamp(18, 42);
+        graph_parts.push(format!(
+            "{}drawtext={}text='{}':fontsize={}:fontcolor=white@0.92:box=1:boxcolor=black@0.48:boxborderw=8:x={}:y={}[vwm]",
+            v_label, font_opt, wm_escaped, fsize, wx, wy
+        ));
+        v_label = "[vwm]".to_string();
+    }
+
+    // Video fade in / fade out.
+    let total_sec = (total_output_ms as f64 / 1000.0).max(0.2);
+    let mut vfade_parts: Vec<String> = Vec::new();
+    if edits.fade_in_sec > 0.05 {
+        let d = (edits.fade_in_sec as f64).min(total_sec / 2.0);
+        vfade_parts.push(format!("fade=t=in:st=0:d={:.2}", d));
+    }
+    if edits.fade_out_sec > 0.05 {
+        let d = (edits.fade_out_sec as f64).min(total_sec / 2.0);
+        let st = (total_sec - d).max(0.0);
+        vfade_parts.push(format!("fade=t=out:st={:.2}:d={:.2}", st, d));
+    }
+    if !vfade_parts.is_empty() {
+        graph_parts.push(format!("{}{}[vfade]", v_label, vfade_parts.join(",")));
+        v_label = "[vfade]".to_string();
     }
 
     let mut sub_cwd: Option<&Path> = None;
@@ -730,11 +816,25 @@ where
     }
 
     if let Some(cur_a) = a_label.as_ref() {
+        let mut a_filters: Vec<String> = Vec::new();
         if edits.voice_enhance {
-            graph_parts.push(format!(
-                "{}highpass=f=80,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11[aout]",
-                cur_a
-            ));
+            a_filters.push("highpass=f=80,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11".to_string());
+        }
+        if edits.audio_gain_db.abs() >= 0.1 {
+            let db = edits.audio_gain_db.clamp(-12.0, 12.0);
+            a_filters.push(format!("volume={:.1}dB", db));
+        }
+        if edits.fade_in_sec > 0.05 {
+            let d = (edits.fade_in_sec as f64).min(total_sec / 2.0);
+            a_filters.push(format!("afade=t=in:st=0:d={:.2}", d));
+        }
+        if edits.fade_out_sec > 0.05 {
+            let d = (edits.fade_out_sec as f64).min(total_sec / 2.0);
+            let st = (total_sec - d).max(0.0);
+            a_filters.push(format!("afade=t=out:st={:.2}:d={:.2}", st, d));
+        }
+        if !a_filters.is_empty() {
+            graph_parts.push(format!("{}{}[aout]", cur_a, a_filters.join(",")));
             a_label = Some("[aout]".to_string());
         }
     }
@@ -1303,6 +1403,19 @@ mod tests {
                 end_ms: 500,
                 strength: 8,
             }],
+            filter_preset: "vivid".to_string(),
+            brightness: 0.02,
+            contrast: 1.05,
+            saturation: 1.1,
+            fade_in_sec: 0.25,
+            fade_out_sec: 0.2,
+            flip_h: true,
+            rotate_deg: 0,
+            watermark_text: "ClipContext".to_string(),
+            watermark_position: "top_right".to_string(),
+            audio_gain_db: 3.0,
+            mute_audio: false,
+            markers: Vec::new(),
         };
         export_clip_with_edits(
             &src_mp4,

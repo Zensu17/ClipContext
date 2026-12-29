@@ -6,6 +6,7 @@ import {
   SUBTITLE_ANIMATIONS,
   SUBTITLE_FONTS,
   SUBTITLE_PRESETS,
+  type SubtitlePresetCategory,
 } from "../lib/subtitlePresets";
 import type { SubtitleStyle } from "../types/clip";
 import { StudioSlider, StudioSwitch } from "./StudioControls";
@@ -19,12 +20,26 @@ interface SubtitleStyleStudioProps {
 const TEXT_SWATCHES = ["#FFFFFF", "#F2EFE9", "#FFE600", "#1B1917"];
 const HIGHLIGHT_SWATCHES = ["#FFD400", "#22D3EE", "#FF6B3D", "#34D399", "#FBBF24", "#FFFFFF"];
 
+const CATEGORY_CHIPS: Array<{ id: SubtitlePresetCategory; label: string }> = [
+  { id: "all", label: "All (18)" },
+  { id: "viral", label: "Viral" },
+  { id: "boxed", label: "Boxed" },
+  { id: "minimal", label: "Minimal" },
+  { id: "dev", label: "Dev" },
+];
+
 export function SubtitleStyleStudio({
   style,
   onChange,
   onReplayPreview,
 }: SubtitleStyleStudioProps) {
   const [customizeOpen, setCustomizeOpen] = useState(true);
+  const [category, setCategory] = useState<SubtitlePresetCategory>("all");
+
+  const visiblePresets =
+    category === "all"
+      ? SUBTITLE_PRESETS
+      : SUBTITLE_PRESETS.filter((p) => p.category === category);
 
   return (
     <section aria-label="Subtitle style and animation studio" className="studio-card space-y-4 p-4">
@@ -63,12 +78,28 @@ export function SubtitleStyleStudio({
         </div>
       </div>
 
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Preset categories">
+        {CATEGORY_CHIPS.map((chip) => (
+          <button
+            key={chip.id}
+            type="button"
+            onClick={() => setCategory(chip.id)}
+            aria-pressed={category === chip.id}
+            className={`min-h-[26px] rounded-full px-2.5 text-[11px] font-medium ${
+              category === chip.id ? "btn-accent" : "control-surface"
+            }`}
+          >
+            {chip.label}
+          </button>
+        ))}
+      </div>
+
       <div
         role="group"
         aria-label="Subtitle presets"
         className="grid grid-cols-2 gap-2"
       >
-        {SUBTITLE_PRESETS.map((preset) => {
+        {visiblePresets.map((preset) => {
           const active = style.preset === preset.id;
           return (
             <button
@@ -168,9 +199,10 @@ export function SubtitleStyleStudio({
                   value={style.font_family}
                   onChange={(e) => onChange({ ...style, font_family: e.target.value })}
                   className="field-input min-h-[36px] w-full px-2.5 text-xs"
+                  style={{ fontFamily: style.font_family }}
                 >
                   {SUBTITLE_FONTS.map((f) => (
-                    <option key={f} value={f}>
+                    <option key={f} value={f} style={{ fontFamily: f }}>
                       {f}
                     </option>
                   ))}

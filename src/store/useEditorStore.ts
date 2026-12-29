@@ -38,6 +38,8 @@ interface EditorState {
   addBlurRegion: (region: BlurRegion) => void;
   updateBlurRegion: (id: string, patch: Partial<BlurRegion>) => void;
   removeBlurRegion: (id: string) => void;
+  addMarker: (timeMs: number, label?: string) => void;
+  removeMarker: (id: string) => void;
 }
 
 function normalizeEdits(raw: ClipEditPlan | undefined, durationMs: number): ClipEditPlan {
@@ -51,6 +53,7 @@ function normalizeEdits(raw: ClipEditPlan | undefined, durationMs: number): Clip
           ? [{ start_ms: 0, end_ms: Math.round(durationMs) }]
           : [],
     blur_regions: raw?.blur_regions ?? [],
+    markers: raw?.markers ?? [],
   };
   return base;
 }
@@ -179,6 +182,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     commitEdits({
       ...edits,
       blur_regions: edits.blur_regions.filter((b) => b.id !== id),
+    });
+  },
+
+  addMarker: (timeMs, label) => {
+    const { edits, commitEdits } = get();
+    const existing = edits.markers ?? [];
+    const nextMarker = {
+      id: `mk-${Date.now()}`,
+      time_ms: Math.max(0, Math.round(timeMs)),
+      label: label?.trim() || `Marker ${existing.length + 1}`,
+    };
+    const sorted = [...existing, nextMarker].sort((a, b) => a.time_ms - b.time_ms);
+    commitEdits({ ...edits, markers: sorted });
+  },
+
+  removeMarker: (id) => {
+    const { edits, commitEdits } = get();
+    commitEdits({
+      ...edits,
+      markers: (edits.markers ?? []).filter((m) => m.id !== id),
     });
   },
 }));

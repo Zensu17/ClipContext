@@ -39,6 +39,27 @@ export interface BlurRegion {
   strength: number;
 }
 
+export interface TimelineMarker {
+  id: string;
+  time_ms: number;
+  label: string;
+}
+
+export type VideoFilterPresetId =
+  | "none"
+  | "vivid"
+  | "cinematic"
+  | "bw"
+  | "warm"
+  | "cool"
+  | "bright_boost";
+
+export type WatermarkPosition =
+  | "top_left"
+  | "top_right"
+  | "bottom_left"
+  | "bottom_right";
+
 export type AspectRatioId = "original" | "16:9" | "9:16" | "1:1" | "4:5";
 
 export interface ClipEditPlan {
@@ -48,6 +69,19 @@ export interface ClipEditPlan {
   speed: number;
   voice_enhance: boolean;
   blur_regions: BlurRegion[];
+  filter_preset?: VideoFilterPresetId;
+  brightness?: number;
+  contrast?: number;
+  saturation?: number;
+  fade_in_sec?: number;
+  fade_out_sec?: number;
+  flip_h?: boolean;
+  rotate_deg?: number;
+  watermark_text?: string;
+  watermark_position?: WatermarkPosition;
+  audio_gain_db?: number;
+  mute_audio?: boolean;
+  markers?: TimelineMarker[];
 }
 
 export const DEFAULT_EDIT_PLAN: ClipEditPlan = {
@@ -57,6 +91,19 @@ export const DEFAULT_EDIT_PLAN: ClipEditPlan = {
   speed: 1.0,
   voice_enhance: false,
   blur_regions: [],
+  filter_preset: "none",
+  brightness: 0,
+  contrast: 1,
+  saturation: 1,
+  fade_in_sec: 0,
+  fade_out_sec: 0,
+  flip_h: false,
+  rotate_deg: 0,
+  watermark_text: "",
+  watermark_position: "top_right",
+  audio_gain_db: 0,
+  mute_audio: false,
+  markers: [],
 };
 
 export interface ClipRecord extends ClipSummary {
@@ -154,7 +201,15 @@ export type SubtitlePresetId =
   | "high_contrast_yellow"
   | "paper_editorial"
   | "emerald_dev"
-  | "warm_amber_pill";
+  | "warm_amber_pill"
+  | "mrbeast_impact"
+  | "sunset_glow"
+  | "cyber_magenta"
+  | "podcast_clean"
+  | "apple_minimal"
+  | "comic_punch"
+  | "ocean_wave"
+  | "mono_terminal";
 
 export type SubtitleAnimationId =
   | "none"

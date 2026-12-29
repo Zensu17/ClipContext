@@ -1,4 +1,5 @@
 import {
+  Bookmark,
   Redo2,
   RotateCcw,
   Scissors,
@@ -11,7 +12,7 @@ import { memo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatDuration, formatTimestamp } from "../lib/format";
 import { useEditorStore } from "../store/useEditorStore";
-import type { BlurRegion, KeepRange, TranscriptSegment } from "../types/clip";
+import type { BlurRegion, KeepRange, TimelineMarker, TranscriptSegment } from "../types/clip";
 
 interface InteractiveTimelineProps {
   durationMs: number;
@@ -19,10 +20,12 @@ interface InteractiveTimelineProps {
   keepRanges: KeepRange[];
   segments: TranscriptSegment[];
   blurRegions: BlurRegion[];
+  markers: TimelineMarker[];
   canUndo: boolean;
   canRedo: boolean;
   onSeekMs: (ms: number) => void;
   onSplitAtPlayhead: () => void;
+  onAddMarker: () => void;
   onRemoveRange: (index: number) => void;
   onResetCuts: () => void;
   onUndo: () => void;
@@ -91,10 +94,12 @@ export function InteractiveTimeline({
   keepRanges,
   segments,
   blurRegions,
+  markers,
   canUndo,
   canRedo,
   onSeekMs,
   onSplitAtPlayhead,
+  onAddMarker,
   onRemoveRange,
   onResetCuts,
   onUndo,
@@ -144,6 +149,16 @@ export function InteractiveTimeline({
           >
             <Scissors className="h-3 w-3" aria-hidden="true" />
             {t("timeline.split")}
+          </button>
+
+          <button
+            type="button"
+            onClick={onAddMarker}
+            title="Add bookmark marker at playhead (M)"
+            className="control-surface flex min-h-[30px] items-center gap-1 px-2 text-xs font-medium"
+          >
+            <Bookmark className="h-3 w-3 text-purple-400" aria-hidden="true" />
+            Mark (M)
           </button>
 
           <button
@@ -310,6 +325,25 @@ export function InteractiveTimeline({
             })}
           </div>
 
+          {/* Bookmark marker pins */}
+          {markers.map((m) => {
+            const left = Math.max(0, Math.min(100, (m.time_ms / safeDur) * 100));
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSeekMs(m.time_ms);
+                }}
+                title={`${m.label} (${formatTimestamp(m.time_ms)})`}
+                aria-label={`Jump to ${m.label}`}
+                className="absolute top-0 z-10 h-3 w-3 -translate-x-1/2 rotate-45 rounded-[2px] border border-white/80 bg-purple-500 shadow"
+                style={{ left: `${left}%` }}
+              />
+            );
+          })}
+
           {hoverInfo && !scrubbing && (
             <div
               aria-hidden="true"
@@ -352,6 +386,10 @@ export function InteractiveTimeline({
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: "#fbbf24" }} />
           {t("timeline.legendBlur")}
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="inline-block h-2 w-2 rotate-45 rounded-[1px] bg-purple-500" />
+          Markers
         </span>
       </div>
     </section>

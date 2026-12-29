@@ -61,7 +61,7 @@ export function StudioSlider({
   onValueChange,
   disabled = false,
   ariaLabel,
-  className = "",
+  className = "w-full",
 }: StudioSliderProps) {
   const safeVal = Math.max(min, Math.min(max, Number.isFinite(value) ? value : min));
   return (
@@ -76,10 +76,10 @@ export function StudioSlider({
       onValueChange={(vals) => {
         if (vals.length > 0) onValueChange(vals[0]);
       }}
-      className={`relative flex h-5 w-full touch-none select-none items-center ${className}`}
+      className={`relative flex h-5 touch-none select-none items-center ${className}`}
     >
       <SliderPrimitive.Track
-        className="relative h-1.5 w-full grow overflow-hidden rounded-full"
+        className="relative h-1.5 w-full min-w-[48px] grow overflow-hidden rounded-full"
         style={{ backgroundColor: "var(--bg-elevated)" }}
       >
         <SliderPrimitive.Range
@@ -88,7 +88,7 @@ export function StudioSlider({
         />
       </SliderPrimitive.Track>
       <SliderPrimitive.Thumb
-        className="block h-3.5 w-3.5 rounded-full border-2 bg-white shadow transition-transform duration-100 hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2"
+        className="block h-3.5 w-3.5 shrink-0 rounded-full border-2 bg-white shadow transition-transform duration-100 hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2"
         style={{
           borderColor: "var(--accent)",
           outlineColor: "var(--focus-ring)",

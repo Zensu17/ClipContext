@@ -24,6 +24,12 @@ export interface BlurRegion {
   strength: number;
 }
 
+export interface TimelineMarker {
+  id: string;
+  time_ms: number;
+  label: string;
+}
+
 export interface ClipEditPlan {
   keep_ranges: KeepRange[];
   aspect_ratio: "original" | "16:9" | "9:16" | "1:1" | "4:5";
@@ -31,6 +37,19 @@ export interface ClipEditPlan {
   speed: number;
   voice_enhance: boolean;
   blur_regions: BlurRegion[];
+  filter_preset?: "none" | "vivid" | "cinematic" | "bw" | "warm" | "cool" | "bright_boost";
+  brightness?: number;
+  contrast?: number;
+  saturation?: number;
+  fade_in_sec?: number;
+  fade_out_sec?: number;
+  flip_h?: boolean;
+  rotate_deg?: number;
+  watermark_text?: string;
+  watermark_position?: "top_left" | "top_right" | "bottom_left" | "bottom_right";
+  audio_gain_db?: number;
+  mute_audio?: boolean;
+  markers?: TimelineMarker[];
 }
 
 export const DEFAULT_EDIT_PLAN: ClipEditPlan = {
@@ -181,6 +200,102 @@ export const SUBTITLE_PRESETS = {
     uppercase: false,
     margin_v: 58,
     max_chars_per_line: 42,
+  },
+  mrbeast_impact: {
+    preset: "mrbeast_impact",
+    animation: "word_highlight",
+    position: "bottom",
+    font_size: "lg",
+    font_family: "Impact",
+    text_color: "#FFFFFF",
+    highlight_color: "#4ADE80",
+    uppercase: true,
+    margin_v: 96,
+    max_chars_per_line: 28,
+  },
+  sunset_glow: {
+    preset: "sunset_glow",
+    animation: "slide_up",
+    position: "bottom",
+    font_size: "md",
+    font_family: "Segoe UI",
+    text_color: "#FFF7ED",
+    highlight_color: "#FDE047",
+    uppercase: false,
+    margin_v: 54,
+    max_chars_per_line: 42,
+  },
+  cyber_magenta: {
+    preset: "cyber_magenta",
+    animation: "pop",
+    position: "bottom",
+    font_size: "lg",
+    font_family: "Arial Black",
+    text_color: "#F8FAFC",
+    highlight_color: "#F472B6",
+    uppercase: true,
+    margin_v: 92,
+    max_chars_per_line: 28,
+  },
+  podcast_clean: {
+    preset: "podcast_clean",
+    animation: "karaoke",
+    position: "bottom",
+    font_size: "md",
+    font_family: "Segoe UI",
+    text_color: "#F8FAFC",
+    highlight_color: "#38BDF8",
+    uppercase: false,
+    margin_v: 54,
+    max_chars_per_line: 42,
+  },
+  apple_minimal: {
+    preset: "apple_minimal",
+    animation: "fade",
+    position: "bottom",
+    font_size: "md",
+    font_family: "Segoe UI",
+    text_color: "#FFFFFF",
+    highlight_color: "#93C5FD",
+    uppercase: false,
+    margin_v: 54,
+    max_chars_per_line: 42,
+  },
+  comic_punch: {
+    preset: "comic_punch",
+    animation: "pop",
+    position: "bottom",
+    font_size: "lg",
+    font_family: "Impact",
+    text_color: "#FDE047",
+    highlight_color: "#FFFFFF",
+    uppercase: true,
+    margin_v: 96,
+    max_chars_per_line: 28,
+  },
+  ocean_wave: {
+    preset: "ocean_wave",
+    animation: "word_highlight",
+    position: "bottom",
+    font_size: "md",
+    font_family: "Trebuchet MS",
+    text_color: "#F0F9FF",
+    highlight_color: "#2DD4BF",
+    uppercase: false,
+    margin_v: 54,
+    max_chars_per_line: 42,
+  },
+  mono_terminal: {
+    preset: "mono_terminal",
+    animation: "word_reveal",
+    position: "bottom",
+    font_size: "md",
+    font_family: "Consolas",
+    text_color: "#86EFAC",
+    highlight_color: "#22C55E",
+    uppercase: false,
+    margin_v: 54,
+    max_chars_per_line: 40,
   },
 } as const;
 
@@ -442,6 +557,8 @@ export function updateClipEdits(
   if (!existing) return null;
 
   const merged: ClipEditPlan = {
+    ...existing.edits,
+    ...patch,
     keep_ranges: patch.keep_ranges ?? existing.edits.keep_ranges,
     aspect_ratio: patch.aspect_ratio ?? existing.edits.aspect_ratio,
     crop_mode: patch.crop_mode ?? existing.edits.crop_mode,

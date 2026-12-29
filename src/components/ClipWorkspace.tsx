@@ -142,6 +142,8 @@ export function ClipWorkspace({
     applyKeepRanges,
     addBlurRegion,
     removeBlurRegion,
+    addMarker,
+    removeMarker,
   } = useEditorStore();
 
   useEffect(() => {
@@ -219,11 +221,19 @@ export function ClipWorkspace({
         if (splitAt(cur, clip.duration_ms)) {
           toast.success("Clip split at playhead.");
         }
+        return;
+      }
+
+      if (!mod && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        const cur = useEditorStore.getState().playheadMs;
+        addMarker(cur);
+        toast.success("Bookmark marker added.");
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clip, redo, splitAt, undo]);
+  }, [addMarker, clip, redo, splitAt, undo]);
 
   if (loading) {
     return (
@@ -453,6 +463,7 @@ export function ClipWorkspace({
             keepRanges={edits.keep_ranges}
             segments={clip.transcript_segments}
             blurRegions={edits.blur_regions}
+            markers={edits.markers ?? []}
             canUndo={past.length > 0}
             canRedo={future.length > 0}
             onSeekMs={seekToMs}
@@ -463,6 +474,11 @@ export function ClipWorkspace({
               } else {
                 toast.info("Move playhead away from an edge to split.");
               }
+            }}
+            onAddMarker={() => {
+              const cur = useEditorStore.getState().playheadMs;
+              addMarker(cur);
+              toast.success("Bookmark marker added.");
             }}
             onRemoveRange={(idx) => {
               if (removeRange(idx)) toast.info("Section removed from export.");
@@ -554,6 +570,8 @@ export function ClipWorkspace({
                   onEditsChange={commitEdits}
                   onToggleDrawingBlur={setDrawingBlur}
                   onRemoveBlur={removeBlurRegion}
+                  onSeekMs={seekToMs}
+                  onRemoveMarker={removeMarker}
                   onDetectSilence={async (noiseDb, minSilenceSec) => {
                     const ranges = await onDetectSilence(clip.id, noiseDb, minSilenceSec);
                     applyKeepRanges(ranges);

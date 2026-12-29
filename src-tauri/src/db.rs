@@ -39,6 +39,13 @@ pub struct BlurRegion {
     pub strength: u32,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TimelineMarker {
+    pub id: String,
+    pub time_ms: u64,
+    pub label: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ClipEditPlan {
@@ -48,6 +55,19 @@ pub struct ClipEditPlan {
     pub speed: f64,
     pub voice_enhance: bool,
     pub blur_regions: Vec<BlurRegion>,
+    pub filter_preset: String,
+    pub brightness: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub fade_in_sec: f32,
+    pub fade_out_sec: f32,
+    pub flip_h: bool,
+    pub rotate_deg: u16,
+    pub watermark_text: String,
+    pub watermark_position: String,
+    pub audio_gain_db: f32,
+    pub mute_audio: bool,
+    pub markers: Vec<TimelineMarker>,
 }
 
 impl Default for ClipEditPlan {
@@ -59,6 +79,19 @@ impl Default for ClipEditPlan {
             speed: 1.0,
             voice_enhance: false,
             blur_regions: Vec::new(),
+            filter_preset: "none".to_string(),
+            brightness: 0.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            fade_in_sec: 0.0,
+            fade_out_sec: 0.0,
+            flip_h: false,
+            rotate_deg: 0,
+            watermark_text: String::new(),
+            watermark_position: "top_right".to_string(),
+            audio_gain_db: 0.0,
+            mute_audio: false,
+            markers: Vec::new(),
         }
     }
 }
@@ -714,6 +747,23 @@ mod tests {
                 start_ms: 500,
                 end_ms: 1400,
                 strength: 12,
+            }],
+            filter_preset: "vivid".to_string(),
+            brightness: 0.05,
+            contrast: 1.1,
+            saturation: 1.2,
+            fade_in_sec: 0.5,
+            fade_out_sec: 0.5,
+            flip_h: true,
+            rotate_deg: 90,
+            watermark_text: "@clipcontext".to_string(),
+            watermark_position: "bottom_right".to_string(),
+            audio_gain_db: 3.0,
+            mute_audio: false,
+            markers: vec![TimelineMarker {
+                id: "m1".to_string(),
+                time_ms: 1000,
+                label: "Key moment".to_string(),
             }],
         };
         let saved = db.update_clip_edits("clip-edit", &plan).expect("save edits");

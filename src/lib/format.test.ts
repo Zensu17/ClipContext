@@ -95,8 +95,8 @@ describe("format utilities", () => {
     expect(Math.abs(lines[0].length - lines[1].length)).toBeLessThan(12);
   });
 
-  it("exposes 10 presets and resolves balanced word timestamps", () => {
-    expect(SUBTITLE_PRESETS.length).toBe(10);
+  it("exposes 18 presets and resolves balanced word timestamps", () => {
+    expect(SUBTITLE_PRESETS.length).toBe(18);
     const styled = applyPresetToStyle(DEFAULT_SUBTITLE_STYLE, "hormozi_pop");
     expect(styled.highlight_color).toBe("#FFD400");
     expect(styled.uppercase).toBe(true);

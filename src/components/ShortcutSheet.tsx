@@ -11,6 +11,7 @@ const SHORTCUTS = [
   { keys: ["J", "←"], action: "Jump back 5 seconds" },
   { keys: ["L", "→"], action: "Jump forward 5 seconds" },
   { keys: ["S"], action: "Split clip at playhead" },
+  { keys: ["M"], action: "Add timeline bookmark marker" },
   { keys: ["Ctrl", "Z"], action: "Undo timeline edit" },
   { keys: ["Ctrl", "Y"], action: "Redo timeline edit" },
   { keys: ["?"], action: "Show or hide this cheat sheet" },

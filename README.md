@@ -19,12 +19,16 @@ Everything runs locally on your machine — SQLite FTS5 search, FFmpeg encoding,
   - Automatic Windows CUDA DLL registration (`nvidia-cublas-cu12` / `nvidia-cudnn-cu12` namespace packages) with safe fallback to CPU `int8`.
   - Technical glossary presets (`Web / Dev`, `AI & Data`, `Presentasi Kuliah`), Find & Replace, Auto-Split, `.srt` import, **Clean Fillers**, **YouTube Chapters**, and **AI Polish JSON** workflow.
 - **Subtitle Style Studio**
-  - **10 studio presets:** `studio_box`, `hormozi_pop`, `tiktok_neon`, `clean_outline`, `minimal_cinema`, `broadcast_ribbon`, `high_contrast_yellow`, `paper_editorial`, `emerald_dev`, `warm_amber_pill`.
+  - **18 studio presets** organized by category (`Viral`, `Boxed`, `Minimal`, `Dev`) including `mrbeast_impact`, `cyber_magenta`, `sunset_glow`, `podcast_clean`, `apple_minimal`, `comic_punch`, `ocean_wave`, and `mono_terminal`.
+  - **16 Windows-native fonts** (`Segoe UI`, `Arial`, `Arial Black`, `Impact`, `Calibri`, `Cambria`, `Candara`, `Consolas`, `Courier New`, `Franklin Gothic Medium`, `Georgia`, `Lucida Console`, `Tahoma`, `Trebuchet MS`, `Verdana`, `Comic Sans MS`).
   - **7 ASS animations:** `none`, `fade`, `pop`, `slide_up`, `karaoke`, `word_highlight`, `word_reveal`.
   - Live scaled preview matching `PlayResY=1080` export proportions, draggable vertical positioning directly on the video stage, and `.ass` / `.srt` / `.vtt` export.
 - **Non-Destructive Video Editor**
-  - Interactive waveform timeline with zoom (`1x`–`4x`), playhead scrubbing, Split (`S`), multi-cut deletion, Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), and color-coded track legend.
-  - One-click **Auto-Remove Silence**, **Playback Speed** (`0.75x`–`2x`), **Studio Voice Polish** (`highpass` + `afftdn` + `loudnorm`), and draggable **Privacy Blur / Redact Boxes**.
+  - Interactive waveform timeline with zoom (`1x`–`4x`), hover time preview, bookmark markers (`M`), playhead scrubbing, Split (`S`), multi-cut deletion, Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), and color-coded track legend.
+  - **Color Grading & Look** (7 presets: `Original`, `Vivid`, `Cinematic`, `B&W`, `Warm`, `Cool`, `Bright+`, plus manual Brightness, Contrast, Saturation sliders).
+  - **Orientation & Framing:** aspect ratios (`original`, `16:9`, `9:16`, `1:1`, `4:5`), `Fit`/`Crop`, **Flip Horizontal**, and **Rotate (`0°/90°/180°/270°`)**.
+  - **Audio & Transitions:** **Auto-Remove Silence**, **Playback Speed** (`0.75x`–`2x`), **Audio Gain (`-12dB` to `+12dB`)**, **Mute Original Audio**, **Studio Voice Polish** (`highpass` + `afftdn` + `loudnorm`), and **Fade In / Fade Out** (video + audio).
+  - **Brand Watermark** (4 corner positions), **Frame Snapshot PNG**, and draggable **Privacy Blur / Redact Boxes**.
 - **Beginner-Friendly UX & Localization**
   - English default UI with instant **`EN` / `ID`** toggle (`i18next`).
   - Drag-and-drop video import (`.mp4`, `.mkv`, `.mov`, `.webm`, `.avi`), 3-step onboarding card, workflow stepper, Radix tooltips, keyboard shortcuts (`?`), Command Palette (`Ctrl+K`), resizable desktop sidebar, and lazy-loaded interactive tour (`driver.js`).
@@ -97,6 +101,7 @@ Override this directory for both the desktop app and MCP server with `CLIPCONTEX
 | `J` / `←` | Jump back 5 seconds |
 | `L` / `→` | Jump forward 5 seconds |
 | `S` | Split clip at playhead |
+| `M` | Add timeline bookmark marker |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo timeline edit |
 | `Ctrl+K` | Open Command Palette |
 | `?` | Show / hide shortcuts cheat sheet |
