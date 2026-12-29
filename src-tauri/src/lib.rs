@@ -1,0 +1,475 @@
+mod db;
+mod export;
+mod ffmpeg;
+mod paths;
+mod transcribe;
+
+use db::{ClipRecord, ClipSummary, Database, NewClipInput, TranscriptSegment};
+use export::{format_ai_context, format_srt, write_markdown_file};
+use ffmpeg::{
+    check_ffmpeg, export_clip, generate_thumbnail, list_audio_devices, probe_media,
+    start_recording as spawn_recording, stop_recording as finish_recording, FfmpegStatus,
+    RecordingSession,
+};
+use paths::AppPaths;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+use tauri::State;
+use transcribe::{detect_stt_engine, parse_srt, transcribe_clip, SttEngineStatus};
+
+pub struct AppState {
+    pub db: Database,
+    pub paths: AppPaths,
+    pub active_recording: Mutex<Option<RecordingSession>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvironmentStatus {
+    pub data_dir: String,
+    pub db_path: String,
+    pub ffmpeg: FfmpegStatus,
+    pub audio_devices: Vec<String>,
+    pub stt: SttEngineStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecordingStatus {
+    pub recording: bool,
+    pub clip_id: Option<String>,
+    pub started_at_ms: Option<i64>,
+}
+
+#[tauri::command]
+fn get_environment_status(state: State<'_, AppState>) -> EnvironmentStatus {
+    EnvironmentStatus {
+        data_dir: state.paths.root.to_string_lossy().to_string(),
+        db_path: state.paths.db_path.to_string_lossy().to_string(),
+        ffmpeg: check_ffmpeg(),
+        audio_devices: list_audio_devices(),
+        stt: detect_stt_engine(),
+    }
+}
+
+#[tauri::command]
+fn get_recording_status(state: State<'_, AppState>) -> Result<RecordingStatus, String> {
+    let guard = state
+        .active_recording
+        .lock()
+        .map_err(|_| "Recording lock poisoned".to_string())?;
+    if let Some(session) = guard.as_ref() {
+        Ok(RecordingStatus {
+            recording: true,
+            clip_id: Some(session.clip_id.clone()),
+            started_at_ms: Some(session.started_at_ms),
+        })
+    } else {
+        Ok(RecordingStatus {
+            recording: false,
+            clip_id: None,
+            started_at_ms: None,
+        })
+    }
+}
+
+#[tauri::command]
+fn list_clips(
+    query: Option<String>,
+    tag: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<ClipSummary>, String> {
+    state.db.list_clips(query.as_deref(), tag.as_deref())
+}
+
+#[tauri::command]
+fn get_clip(id: String, state: State<'_, AppState>) -> Result<Option<ClipRecord>, String> {
+    state.db.get_clip(&id)
+}
+
+#[tauri::command]
+fn start_recording(
+    title: String,
+    tags: String,
+    audio_device: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<RecordingStatus, String> {
+    let mut guard = state
+        .active_recording
+        .lock()
+        .map_err(|_| "Recording lock poisoned".to_string())?;
+    if guard.is_some() {
+        return Err("A recording is already active.".to_string());
+    }
+
+    let clip_id = uuid::Uuid::new_v4().to_string();
+    let safe_title = if title.trim().is_empty() {
+        format!("Screen Clip {}", chrono::Local::now().format("%Y-%m-%d %H:%M"))
+    } else {
+        title.trim().to_string()
+    };
+    let output_path = state.paths.clips_dir.join(format!("{}.mp4", clip_id));
+
+    let session = spawn_recording(
+        clip_id.clone(),
+        safe_title,
+        tags.trim().to_string(),
+        output_path,
+        audio_device.as_deref(),
+        30,
+    )?;
+    let started_at_ms = session.started_at_ms;
+    *guard = Some(session);
+
+    Ok(RecordingStatus {
+        recording: true,
+        clip_id: Some(clip_id),
+        started_at_ms: Some(started_at_ms),
+    })
+}
+
+#[tauri::command]
+fn stop_recording(state: State<'_, AppState>) -> Result<ClipRecord, String> {
+    let session = {
+        let mut guard = state
+            .active_recording
+            .lock()
+            .map_err(|_| "Recording lock poisoned".to_string())?;
+        guard
+            .take()
+            .ok_or_else(|| "No active recording to stop.".to_string())?
+    };
+
+    let clip_id = session.clip_id.clone();
+    let title = session.title.clone();
+    let tags = session.tags.clone();
+    let output_path = finish_recording(session)?;
+    finalize_new_clip(&state, clip_id, title, tags, output_path)
+}
+
+#[tauri::command]
+fn import_video(
+    source_path: String,
+    title: Option<String>,
+    tags: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<ClipRecord, String> {
+    let src = PathBuf::from(source_path.trim());
+    if !src.exists() {
+        return Err(format!("Source video file not found: {}", src.display()));
+    }
+
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp4")
+        .to_lowercase();
+    let clip_id = uuid::Uuid::new_v4().to_string();
+    let dest = state.paths.clips_dir.join(format!("{}.{}", clip_id, ext));
+    std::fs::copy(&src, &dest)
+        .map_err(|e| format!("Failed to copy video into library: {}", e))?;
+
+    let derived_title = title
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| {
+            src.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Imported Clip")
+                .to_string()
+        });
+
+    finalize_new_clip(
+        &state,
+        clip_id,
+        derived_title,
+        tags.unwrap_or_default().trim().to_string(),
+        dest,
+    )
+}
+
+fn finalize_new_clip(
+    state: &State<'_, AppState>,
+    clip_id: String,
+    title: String,
+    tags: String,
+    video_path: PathBuf,
+) -> Result<ClipRecord, String> {
+    let probe = probe_media(&video_path)?;
+    let thumb_path = state.paths.thumbs_dir.join(format!("{}.jpg", clip_id));
+    let thumb_opt = match generate_thumbnail(&video_path, &thumb_path, probe.duration_ms) {
+        Ok(()) => Some(thumb_path.to_string_lossy().to_string()),
+        Err(_) => None,
+    };
+
+    let mut clip = state.db.insert_clip(NewClipInput {
+        id: clip_id.clone(),
+        title,
+        notes: String::new(),
+        tags,
+        file_path: video_path.to_string_lossy().to_string(),
+        thumb_path: thumb_opt,
+        markdown_path: None,
+        duration_ms: probe.duration_ms,
+        file_size_bytes: probe.file_size_bytes,
+    })?;
+
+    let md_path = write_markdown_file(&clip, &state.paths.markdown_dir)?;
+    let md_str = md_path.to_string_lossy().to_string();
+    state.db.set_markdown_path(&clip_id, &md_str)?;
+    clip.markdown_path = Some(md_str);
+
+    Ok(clip)
+}
+
+#[tauri::command]
+fn update_clip_meta(
+    id: String,
+    title: String,
+    notes: String,
+    tags: String,
+    state: State<'_, AppState>,
+) -> Result<ClipRecord, String> {
+    let clean_title = title.trim();
+    if clean_title.is_empty() {
+        return Err("Clip title cannot be empty.".to_string());
+    }
+    let clip = state
+        .db
+        .update_clip_meta(&id, clean_title, notes.trim(), tags.trim())?;
+    let md_path = write_markdown_file(&clip, &state.paths.markdown_dir)?;
+    let md_str = md_path.to_string_lossy().to_string();
+    state.db.set_markdown_path(&id, &md_str)?;
+    let mut updated = clip;
+    updated.markdown_path = Some(md_str);
+    Ok(updated)
+}
+
+#[tauri::command]
+fn save_transcript(
+    id: String,
+    segments: Vec<TranscriptSegment>,
+    state: State<'_, AppState>,
+) -> Result<ClipRecord, String> {
+    let status = if segments.iter().any(|s| !s.text.trim().is_empty()) {
+        "manual"
+    } else {
+        "none"
+    };
+    let mut clip = state.db.update_transcript(&id, &segments, status)?;
+    let md_path = write_markdown_file(&clip, &state.paths.markdown_dir)?;
+    let md_str = md_path.to_string_lossy().to_string();
+    state.db.set_markdown_path(&id, &md_str)?;
+    clip.markdown_path = Some(md_str);
+    Ok(clip)
+}
+
+#[tauri::command]
+fn import_srt(
+    id: String,
+    srt_path: String,
+    state: State<'_, AppState>,
+) -> Result<ClipRecord, String> {
+    let content = std::fs::read_to_string(srt_path.trim())
+        .map_err(|e| format!("Failed to read SRT file: {}", e))?;
+    let segments = parse_srt(&content)?;
+    if segments.is_empty() {
+        return Err("No valid subtitle segments found in the selected .srt file.".to_string());
+    }
+    let mut clip = state.db.update_transcript(&id, &segments, "manual")?;
+    let md_path = write_markdown_file(&clip, &state.paths.markdown_dir)?;
+    let md_str = md_path.to_string_lossy().to_string();
+    state.db.set_markdown_path(&id, &md_str)?;
+    clip.markdown_path = Some(md_str);
+    Ok(clip)
+}
+
+#[tauri::command]
+fn transcribe_clip_local(
+    id: String,
+    language: String,
+    state: State<'_, AppState>,
+) -> Result<ClipRecord, String> {
+    let clip = state
+        .db
+        .get_clip(&id)?
+        .ok_or_else(|| format!("Clip not found: {}", id))?;
+    let video_path = Path::new(&clip.file_path);
+    if !video_path.exists() {
+        return Err(format!("Source video file missing: {}", clip.file_path));
+    }
+
+    let segments = transcribe_clip(video_path, &language, &state.paths.exports_dir)?;
+    let mut updated = state.db.update_transcript(&id, &segments, "ready")?;
+    let md_path = write_markdown_file(&updated, &state.paths.markdown_dir)?;
+    let md_str = md_path.to_string_lossy().to_string();
+    state.db.set_markdown_path(&id, &md_str)?;
+    updated.markdown_path = Some(md_str);
+    Ok(updated)
+}
+
+#[tauri::command]
+fn export_video_clip(
+    id: String,
+    start_sec: f64,
+    end_sec: Option<f64>,
+    burn_subtitles: bool,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let clip = state
+        .db
+        .get_clip(&id)?
+        .ok_or_else(|| format!("Clip not found: {}", id))?;
+    let input = Path::new(&clip.file_path);
+    if !input.exists() {
+        return Err(format!("Source video file missing: {}", clip.file_path));
+    }
+
+    let safe_slug: String = clip
+        .title
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .chars()
+        .take(40)
+        .collect();
+    let slug = if safe_slug.is_empty() { "clip" } else { &safe_slug };
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let output_path = state
+        .paths
+        .exports_dir
+        .join(format!("{}-{}.mp4", slug, stamp));
+
+    let temp_srt = if burn_subtitles {
+        if clip.transcript_segments.is_empty() {
+            return Err("Cannot burn subtitles: clip has no transcript segments.".to_string());
+        }
+        let shifted: Vec<TranscriptSegment> = clip
+            .transcript_segments
+            .iter()
+            .filter_map(|s| {
+                let offset_ms = (start_sec.max(0.0) * 1000.0).round() as u64;
+                if s.end_ms <= offset_ms {
+                    return None;
+                }
+                Some(TranscriptSegment {
+                    start_ms: s.start_ms.saturating_sub(offset_ms),
+                    end_ms: s.end_ms.saturating_sub(offset_ms),
+                    text: s.text.clone(),
+                })
+            })
+            .collect();
+        let srt_file = state
+            .paths
+            .exports_dir
+            .join(format!("temp_{}.srt", uuid::Uuid::new_v4()));
+        std::fs::write(&srt_file, format_srt(&shifted))
+            .map_err(|e| format!("Failed to write temporary subtitle file: {}", e))?;
+        Some(srt_file)
+    } else {
+        None
+    };
+
+    let result = export_clip(
+        input,
+        &output_path,
+        start_sec.max(0.0),
+        end_sec,
+        temp_srt.as_deref(),
+    );
+
+    if let Some(srt_file) = temp_srt {
+        let _ = std::fs::remove_file(srt_file);
+    }
+
+    result?;
+    Ok(output_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn get_ai_context_text(id: String, state: State<'_, AppState>) -> Result<String, String> {
+    let clip = state
+        .db
+        .get_clip(&id)?
+        .ok_or_else(|| format!("Clip not found: {}", id))?;
+    Ok(format_ai_context(&clip))
+}
+
+#[tauri::command]
+fn delete_clip(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    let paths = state.db.delete_clip(&id)?;
+    let _ = std::fs::remove_file(&paths.file_path);
+    if let Some(thumb) = paths.thumb_path {
+        let _ = std::fs::remove_file(thumb);
+    }
+    if let Some(md) = paths.markdown_path {
+        let _ = std::fs::remove_file(md);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_path_in_explorer(path: String) -> Result<(), String> {
+    let target = Path::new(path.trim());
+    if !target.exists() {
+        return Err(format!("Path does not exist: {}", path));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new("explorer");
+        if target.is_file() {
+            cmd.arg(format!("/select,{}", target.display()));
+        } else {
+            cmd.arg(target);
+        }
+        cmd.spawn()
+            .map_err(|e| format!("Failed to open Explorer: {}", e))?;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        Command::new(opener)
+            .arg(target)
+            .spawn()
+            .map_err(|e| format!("Failed to open path: {}", e))?;
+    }
+
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let paths = AppPaths::resolve().expect("Failed to resolve ClipContext data directory");
+    let db = Database::open(&paths.db_path).expect("Failed to open ClipContext SQLite database");
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(AppState {
+            db,
+            paths,
+            active_recording: Mutex::new(None),
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_environment_status,
+            get_recording_status,
+            list_clips,
+            get_clip,
+            start_recording,
+            stop_recording,
+            import_video,
+            update_clip_meta,
+            save_transcript,
+            import_srt,
+            transcribe_clip_local,
+            export_video_clip,
+            get_ai_context_text,
+            delete_clip,
+            open_path_in_explorer,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running ClipContext");
+}

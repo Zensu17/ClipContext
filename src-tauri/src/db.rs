@@ -1,0 +1,529 @@
+use chrono::Utc;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::Mutex;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TranscriptSegment {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipRecord {
+    pub id: String,
+    pub title: String,
+    pub notes: String,
+    pub tags: String,
+    pub file_path: String,
+    pub thumb_path: Option<String>,
+    pub markdown_path: Option<String>,
+    pub duration_ms: i64,
+    pub file_size_bytes: i64,
+    pub transcript_text: String,
+    pub transcript_segments: Vec<TranscriptSegment>,
+    pub transcript_status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipSummary {
+    pub id: String,
+    pub title: String,
+    pub tags: String,
+    pub thumb_path: Option<String>,
+    pub duration_ms: i64,
+    pub file_size_bytes: i64,
+    pub transcript_status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewClipInput {
+    pub id: String,
+    pub title: String,
+    pub notes: String,
+    pub tags: String,
+    pub file_path: String,
+    pub thumb_path: Option<String>,
+    pub markdown_path: Option<String>,
+    pub duration_ms: i64,
+    pub file_size_bytes: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct DeletedClipPaths {
+    pub file_path: String,
+    pub thumb_path: Option<String>,
+    pub markdown_path: Option<String>,
+}
+
+pub struct Database {
+    conn: Mutex<Connection>,
+}
+
+impl Database {
+    pub fn open(db_path: &Path) -> Result<Self, String> {
+        let conn = Connection::open(db_path)
+            .map_err(|e| format!("Failed to open SQLite database {}: {}", db_path.display(), e))?;
+        let db = Self {
+            conn: Mutex::new(conn),
+        };
+        db.init()?;
+        Ok(db)
+    }
+
+    #[cfg(test)]
+    pub fn open_in_memory() -> Result<Self, String> {
+        let conn = Connection::open_in_memory()
+            .map_err(|e| format!("Failed to open in-memory database: {}", e))?;
+        let db = Self {
+            conn: Mutex::new(conn),
+        };
+        db.init()?;
+        Ok(db)
+    }
+
+    fn init(&self) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned".to_string())?;
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             PRAGMA foreign_keys=ON;
+             CREATE TABLE IF NOT EXISTS clips (
+                 id TEXT PRIMARY KEY,
+                 title TEXT NOT NULL,
+                 notes TEXT NOT NULL DEFAULT '',
+                 tags TEXT NOT NULL DEFAULT '',
+                 file_path TEXT NOT NULL,
+                 thumb_path TEXT,
+                 markdown_path TEXT,
+                 duration_ms INTEGER NOT NULL DEFAULT 0,
+                 file_size_bytes INTEGER NOT NULL DEFAULT 0,
+                 transcript_text TEXT NOT NULL DEFAULT '',
+                 transcript_segments_json TEXT NOT NULL DEFAULT '[]',
+                 transcript_status TEXT NOT NULL DEFAULT 'none',
+                 created_at TEXT NOT NULL,
+                 updated_at TEXT NOT NULL
+             );
+             CREATE VIRTUAL TABLE IF NOT EXISTS clips_fts USING fts5(
+                 clip_id UNINDEXED,
+                 title,
+                 notes,
+                 tags,
+                 transcript_text
+             );",
+        )
+        .map_err(|e| format!("Failed to initialize database schema: {}", e))?;
+        Ok(())
+    }
+
+    pub fn insert_clip(&self, input: NewClipInput) -> Result<ClipRecord, String> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned".to_string())?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("Failed to start transaction: {}", e))?;
+
+        tx.execute(
+            "INSERT INTO clips (
+                id, title, notes, tags, file_path, thumb_path, markdown_path,
+                duration_ms, file_size_bytes, transcript_text, transcript_segments_json,
+                transcript_status, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '', '[]', 'none', ?10, ?10)",
+            params![
+                input.id,
+                input.title,
+                input.notes,
+                input.tags,
+                input.file_path,
+                input.thumb_path,
+                input.markdown_path,
+                input.duration_ms,
+                input.file_size_bytes,
+                now
+            ],
+        )
+        .map_err(|e| format!("Failed to insert clip: {}", e))?;
+
+        tx.execute(
+            "INSERT INTO clips_fts (clip_id, title, notes, tags, transcript_text)
+             VALUES (?1, ?2, ?3, ?4, '')",
+            params![input.id, input.title, input.notes, input.tags],
+        )
+        .map_err(|e| format!("Failed to index clip in FTS5: {}", e))?;
+
+        tx.commit()
+            .map_err(|e| format!("Failed to commit clip insert: {}", e))?;
+
+        Ok(ClipRecord {
+            id: input.id,
+            title: input.title,
+            notes: input.notes,
+            tags: input.tags,
+            file_path: input.file_path,
+            thumb_path: input.thumb_path,
+            markdown_path: input.markdown_path,
+            duration_ms: input.duration_ms,
+            file_size_bytes: input.file_size_bytes,
+            transcript_text: String::new(),
+            transcript_segments: Vec::new(),
+            transcript_status: "none".to_string(),
+            created_at: now.clone(),
+            updated_at: now,
+        })
+    }
+
+    pub fn set_markdown_path(&self, id: &str, markdown_path: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned".to_string())?;
+        conn.execute(
+            "UPDATE clips SET markdown_path = ?1 WHERE id = ?2",
+            params![markdown_path, id],
+        )
+        .map_err(|e| format!("Failed to update markdown path: {}", e))?;
+        Ok(())
+    }
+
+    pub fn list_clips(
+        &self,
+        query: Option<&str>,
+        tag: Option<&str>,
+    ) -> Result<Vec<ClipSummary>, String> {
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned".to_string())?;
+        let trimmed_query = query.map(str::trim).filter(|q| !q.is_empty());
+        let trimmed_tag = tag.map(str::trim).filter(|t| !t.is_empty());
+
+        let mut rows_out = Vec::new();
+        let row_mapper = |row: &rusqlite::Row<'_>| {
+            Ok(ClipSummary {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                tags: row.get(2)?,
+                thumb_path: row.get(3)?,
+                duration_ms: row.get(4)?,
+                file_size_bytes: row.get(5)?,
+                transcript_status: row.get(6)?,
+                created_at: row.get(7)?,
+                updated_at: row.get(8)?,
+            })
+        };
+
+        if let Some(q) = trimmed_query {
+            let fts_query = build_fts_query(q);
+            let mut stmt = conn
+                .prepare(
+                    "SELECT c.id, c.title, c.tags, c.thumb_path, c.duration_ms,
+                            c.file_size_bytes, c.transcript_status, c.created_at, c.updated_at
+                     FROM clips c
+                     INNER JOIN clips_fts f ON f.clip_id = c.id
+                     WHERE clips_fts MATCH ?1
+                     ORDER BY c.created_at DESC",
+                )
+                .map_err(|e| format!("Failed to prepare FTS query: {}", e))?;
+            let iter = stmt
+                .query_map(params![fts_query], row_mapper)
+                .map_err(|e| format!("Failed to execute FTS query: {}", e))?;
+            for item in iter {
+                rows_out.push(item.map_err(|e| format!("Row decode error: {}", e))?);
+            }
+        } else {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, title, tags, thumb_path, duration_ms,
+                            file_size_bytes, transcript_status, created_at, updated_at
+                     FROM clips
+                     ORDER BY created_at DESC",
+                )
+                .map_err(|e| format!("Failed to prepare clip list query: {}", e))?;
+            let iter = stmt
+                .query_map([], row_mapper)
+                .map_err(|e| format!("Failed to execute clip list query: {}", e))?;
+            for item in iter {
+                rows_out.push(item.map_err(|e| format!("Row decode error: {}", e))?);
+            }
+        }
+
+        if let Some(target_tag) = trimmed_tag {
+            let needle = target_tag.to_lowercase();
+            rows_out.retain(|clip| {
+                clip.tags
+                    .split(',')
+                    .any(|t| t.trim().eq_ignore_ascii_case(&needle))
+            });
+        }
+
+        Ok(rows_out)
+    }
+
+    pub fn get_clip(&self, id: &str) -> Result<Option<ClipRecord>, String> {
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned".to_string())?;
+        let record = conn
+            .query_row(
+                "SELECT id, title, notes, tags, file_path, thumb_path, markdown_path,
+                        duration_ms, file_size_bytes, transcript_text, transcript_segments_json,
+                        transcript_status, created_at, updated_at
+                 FROM clips WHERE id = ?1",
+                params![id],
+                |row| {
+                    let segments_json: String = row.get(10)?;
+                    let transcript_segments: Vec<TranscriptSegment> =
+                        serde_json::from_str(&segments_json).unwrap_or_default();
+                    Ok(ClipRecord {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        notes: row.get(2)?,
+                        tags: row.get(3)?,
+                        file_path: row.get(4)?,
+                        thumb_path: row.get(5)?,
+                        markdown_path: row.get(6)?,
+                        duration_ms: row.get(7)?,
+                        file_size_bytes: row.get(8)?,
+                        transcript_text: row.get(9)?,
+                        transcript_segments,
+                        transcript_status: row.get(11)?,
+                        created_at: row.get(12)?,
+                        updated_at: row.get(13)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| format!("Failed to fetch clip {}: {}", id, e))?;
+
+        Ok(record)
+    }
+
+    pub fn update_clip_meta(
+        &self,
+        id: &str,
+        title: &str,
+        notes: &str,
+        tags: &str,
+    ) -> Result<ClipRecord, String> {
+        let now = Utc::now().to_rfc3339();
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned".to_string())?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("Failed to start transaction: {}", e))?;
+
+        let updated = tx
+            .execute(
+                "UPDATE clips SET title = ?1, notes = ?2, tags = ?3, updated_at = ?4 WHERE id = ?5",
+                params![title, notes, tags, now, id],
+            )
+            .map_err(|e| format!("Failed to update clip metadata: {}", e))?;
+
+        if updated == 0 {
+            return Err(format!("Clip not found: {}", id));
+        }
+
+        let transcript_text: String = tx
+            .query_row(
+                "SELECT transcript_text FROM clips WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("Failed to read clip transcript: {}", e))?;
+
+        sync_fts_row(&tx, id, title, notes, tags, &transcript_text)?;
+        tx.commit()
+            .map_err(|e| format!("Failed to commit metadata update: {}", e))?;
+        drop(conn);
+
+        self.get_clip(id)?
+            .ok_or_else(|| format!("Clip disappeared after update: {}", id))
+    }
+
+    pub fn update_transcript(
+        &self,
+        id: &str,
+        segments: &[TranscriptSegment],
+        status: &str,
+    ) -> Result<ClipRecord, String> {
+        let now = Utc::now().to_rfc3339();
+        let segments_json = serde_json::to_string(segments)
+            .map_err(|e| format!("Failed to serialize transcript segments: {}", e))?;
+        let full_text = segments
+            .iter()
+            .map(|s| s.text.trim())
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned".to_string())?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("Failed to start transaction: {}", e))?;
+
+        let updated = tx
+            .execute(
+                "UPDATE clips
+                 SET transcript_text = ?1, transcript_segments_json = ?2,
+                     transcript_status = ?3, updated_at = ?4
+                 WHERE id = ?5",
+                params![full_text, segments_json, status, now, id],
+            )
+            .map_err(|e| format!("Failed to update clip transcript: {}", e))?;
+
+        if updated == 0 {
+            return Err(format!("Clip not found: {}", id));
+        }
+
+        let (title, notes, tags): (String, String, String) = tx
+            .query_row(
+                "SELECT title, notes, tags FROM clips WHERE id = ?1",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .map_err(|e| format!("Failed to read clip metadata: {}", e))?;
+
+        sync_fts_row(&tx, id, &title, &notes, &tags, &full_text)?;
+        tx.commit()
+            .map_err(|e| format!("Failed to commit transcript update: {}", e))?;
+        drop(conn);
+
+        self.get_clip(id)?
+            .ok_or_else(|| format!("Clip disappeared after transcript update: {}", id))
+    }
+
+    pub fn delete_clip(&self, id: &str) -> Result<DeletedClipPaths, String> {
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned".to_string())?;
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("Failed to start transaction: {}", e))?;
+
+        let paths = tx
+            .query_row(
+                "SELECT file_path, thumb_path, markdown_path FROM clips WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(DeletedClipPaths {
+                        file_path: row.get(0)?,
+                        thumb_path: row.get(1)?,
+                        markdown_path: row.get(2)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| format!("Failed to load clip paths for deletion: {}", e))?
+            .ok_or_else(|| format!("Clip not found: {}", id))?;
+
+        tx.execute("DELETE FROM clips_fts WHERE clip_id = ?1", params![id])
+            .map_err(|e| format!("Failed to remove clip from FTS index: {}", e))?;
+        tx.execute("DELETE FROM clips WHERE id = ?1", params![id])
+            .map_err(|e| format!("Failed to delete clip row: {}", e))?;
+
+        tx.commit()
+            .map_err(|e| format!("Failed to commit clip deletion: {}", e))?;
+        Ok(paths)
+    }
+}
+
+fn sync_fts_row(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    title: &str,
+    notes: &str,
+    tags: &str,
+    transcript_text: &str,
+) -> Result<(), String> {
+    tx.execute("DELETE FROM clips_fts WHERE clip_id = ?1", params![id])
+        .map_err(|e| format!("Failed to clear old FTS entry: {}", e))?;
+    tx.execute(
+        "INSERT INTO clips_fts (clip_id, title, notes, tags, transcript_text)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, title, notes, tags, transcript_text],
+    )
+    .map_err(|e| format!("Failed to insert updated FTS entry: {}", e))?;
+    Ok(())
+}
+
+// Wrap user terms in double quotes with prefix matching so FTS5 never fails on punctuation.
+pub fn build_fts_query(raw: &str) -> String {
+    raw.split_whitespace()
+        .filter_map(|token| {
+            let cleaned: String = token
+                .chars()
+                .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+                .collect();
+            if cleaned.is_empty() {
+                None
+            } else {
+                Some(format!("\"{}\"*", cleaned))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_input(id: &str, title: &str, tags: &str) -> NewClipInput {
+        NewClipInput {
+            id: id.to_string(),
+            title: title.to_string(),
+            notes: "Initial repro note".to_string(),
+            tags: tags.to_string(),
+            file_path: format!("D:\\data\\clips\\{}.mp4", id),
+            thumb_path: None,
+            markdown_path: None,
+            duration_ms: 4200,
+            file_size_bytes: 1024,
+        }
+    }
+
+    #[test]
+    fn crud_and_fts_search_roundtrip() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        db.insert_clip(sample_input("clip-1", "Checkout Bug Repro", "bug,ui"))
+            .expect("insert clip-1");
+        db.insert_clip(sample_input("clip-2", "Login Flow Demo", "demo,auth"))
+            .expect("insert clip-2");
+
+        let all = db.list_clips(None, None).expect("list all");
+        assert_eq!(all.len(), 2);
+
+        let by_tag = db.list_clips(None, Some("auth")).expect("filter tag");
+        assert_eq!(by_tag.len(), 1);
+        assert_eq!(by_tag[0].id, "clip-2");
+
+        db.update_transcript(
+            "clip-1",
+            &[TranscriptSegment {
+                start_ms: 0,
+                end_ms: 2500,
+                text: "Clicking submit triggers unhandled null pointer".to_string(),
+            }],
+            "manual",
+        )
+        .expect("update transcript");
+
+        let fts_hit = db
+            .list_clips(Some("null pointer"), None)
+            .expect("fts transcript search");
+        assert_eq!(fts_hit.len(), 1);
+        assert_eq!(fts_hit[0].id, "clip-1");
+
+        let updated = db
+            .update_clip_meta("clip-1", "Checkout Crash", "Fixed check", "bug,payments")
+            .expect("update meta");
+        assert_eq!(updated.title, "Checkout Crash");
+
+        let after_rename = db
+            .list_clips(Some("payments"), None)
+            .expect("fts updated tag");
+        assert_eq!(after_rename.len(), 1);
+
+        let deleted = db.delete_clip("clip-1").expect("delete clip-1");
+        assert!(deleted.file_path.ends_with("clip-1.mp4"));
+        assert_eq!(db.list_clips(None, None).expect("list remaining").len(), 1);
+        assert!(db
+            .list_clips(Some("payments"), None)
+            .expect("fts after delete")
+            .is_empty());
+    }
+}
