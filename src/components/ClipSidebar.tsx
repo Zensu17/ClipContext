@@ -1,3 +1,4 @@
+import { Search, Subtitles, X } from "lucide-react";
 import { collectUniqueTags, formatDuration, splitTags } from "../lib/format";
 import { resolveAssetUrl } from "../lib/tauri";
 import type { ClipSummary } from "../types/clip";
@@ -60,7 +61,7 @@ export function ClipSidebar({
           <button
             type="button"
             onClick={onCloseMobile}
-            className="control-surface min-h-[36px] px-3 text-xs font-medium"
+            className="control-surface min-h-[34px] px-3 text-xs font-medium"
           >
             Close
           </button>
@@ -68,16 +69,34 @@ export function ClipSidebar({
 
         <div>
           <label htmlFor="clip-search" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-            Search clips and transcripts
+            Search clips and captions
           </label>
-          <input
-            id="clip-search"
-            type="search"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Filter by title, tag, or quote"
-            className="field-input min-h-[44px] w-full px-3 text-base sm:min-h-[36px] sm:text-sm"
-          />
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2"
+              style={{ color: "var(--text-secondary)" }}
+              aria-hidden="true"
+            />
+            <input
+              id="clip-search"
+              type="search"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Title, tag, or quote..."
+              className="field-input min-h-[36px] w-full pl-8 pr-8 text-sm"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchChange("")}
+                aria-label="Clear search"
+                className="absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
 
         {uniqueTags.length > 0 && (
@@ -86,7 +105,7 @@ export function ClipSidebar({
               type="button"
               onClick={() => onTagSelect(null)}
               aria-pressed={activeTag === null}
-              className={`min-h-[30px] rounded-[6px] border px-2.5 text-xs font-medium ${
+              className={`min-h-[28px] px-2.5 text-xs font-medium ${
                 activeTag === null ? "btn-accent" : "control-surface"
               }`}
             >
@@ -100,7 +119,7 @@ export function ClipSidebar({
                   type="button"
                   onClick={() => onTagSelect(selected ? null : tag)}
                   aria-pressed={selected}
-                  className={`min-h-[30px] rounded-[6px] border px-2.5 text-xs font-medium ${
+                  className={`min-h-[28px] px-2.5 text-xs font-medium ${
                     selected ? "btn-accent" : "control-surface"
                   }`}
                 >
@@ -130,7 +149,7 @@ export function ClipSidebar({
             <button
               type="button"
               onClick={onRetry}
-              className="control-surface mt-3 min-h-[36px] px-3 text-xs font-medium"
+              className="control-surface mt-3 min-h-[34px] px-3 text-xs font-medium"
             >
               Retry
             </button>
@@ -146,7 +165,7 @@ export function ClipSidebar({
             <button
               type="button"
               onClick={onClearFilters}
-              className="control-surface mt-3 min-h-[36px] px-3 text-xs font-medium"
+              className="control-surface mt-3 min-h-[34px] px-3 text-xs font-medium"
             >
               Clear filters
             </button>
@@ -157,21 +176,21 @@ export function ClipSidebar({
           <div className="p-4 text-sm">
             <p className="font-medium">Library is empty</p>
             <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
-              Record your screen or import a local video file to start building transcripts and AI
-              context notes.
+              Record your screen or import a local video file to start generating styled captions and
+              AI context notes.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={onStartRecord}
-                className="btn-accent min-h-[36px] px-3 text-xs"
+                className="btn-accent min-h-[34px] px-3 text-xs"
               >
                 Record Screen
               </button>
               <button
                 type="button"
                 onClick={onImportVideo}
-                className="control-surface min-h-[36px] px-3 text-xs font-medium"
+                className="control-surface min-h-[34px] px-3 text-xs font-medium"
               >
                 Import Video
               </button>
@@ -218,7 +237,10 @@ export function ClipSidebar({
                           className="h-full w-full object-cover"
                         />
                       ) : (
-                        <div className="font-mono-readout flex h-full w-full items-center justify-center text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                        <div
+                          className="font-mono-readout flex h-full w-full items-center justify-center text-[11px]"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
                           {formatDuration(clip.duration_ms)}
                         </div>
                       )}
@@ -226,10 +248,18 @@ export function ClipSidebar({
 
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">{clip.title}</p>
-                      <p className="font-mono-readout mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>
-                        {formatDuration(clip.duration_ms)}
-                        {clip.transcript_status !== "none" ? ` · ${clip.transcript_status}` : ""}
-                      </p>
+                      <div
+                        className="font-mono-readout mt-0.5 flex items-center gap-1.5 text-xs"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        <span>{formatDuration(clip.duration_ms)}</span>
+                        {clip.transcript_status !== "none" && (
+                          <span className="inline-flex items-center gap-1">
+                            <Subtitles className="h-3 w-3" aria-hidden="true" />
+                            {clip.transcript_status}
+                          </span>
+                        )}
+                      </div>
                       {tags.length > 0 && (
                         <p className="mt-1 truncate text-xs" style={{ color: "var(--text-secondary)" }}>
                           {tags.join(", ")}

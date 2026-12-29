@@ -1,10 +1,25 @@
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useState } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  LocateFixed,
+  Plus,
+  Replace,
+  Save,
+  Scissors,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import { formatDuration, formatTimestamp, parseTimestampInput } from "../lib/format";
 import { isTauriRuntime } from "../lib/tauri";
 import type {
   ClipRecord,
   SttEngineStatus,
+  SubtitleStyle,
   TranscribeProgress,
   TranscriptSegment,
 } from "../types/clip";
@@ -12,11 +27,15 @@ import type {
 interface TranscriptPaneProps {
   clip: ClipRecord;
   sttStatus: SttEngineStatus | null;
+  subtitleStyle: SubtitleStyle;
+  currentTimeMs: number;
   busy: boolean;
+  onSubtitleStyleChange: (next: SubtitleStyle) => void;
   onSeek: (seconds: number) => void;
   onSaveTranscript: (segments: TranscriptSegment[]) => Promise<void>;
+  onAutoSplit: (maxCharsPerLine: number) => Promise<void>;
   onImportSrt: () => Promise<void>;
-  onTranscribeLocal: (language: string) => Promise<void>;
+  onTranscribeLocal: (language: string, initialPrompt: string) => Promise<void>;
 }
 
 interface EditableSegment {
@@ -25,20 +44,35 @@ interface EditableSegment {
   text: string;
 }
 
+const PAGE_SIZE = 30;
+
 export function TranscriptPane({
   clip,
   sttStatus,
+  subtitleStyle,
+  currentTimeMs,
   busy,
+  onSubtitleStyleChange,
   onSeek,
   onSaveTranscript,
+  onAutoSplit,
   onImportSrt,
   onTranscribeLocal,
 }: TranscriptPaneProps) {
   const [rows, setRows] = useState<EditableSegment[]>([]);
   const [language, setLanguage] = useState("auto");
+  const [glossary, setGlossary] = useState("");
   const [transcribing, setTranscribing] = useState(false);
   const [progress, setProgress] = useState<TranscribeProgress | null>(null);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; message: string } | null>(null);
+
+  const [findOpen, setFindOpen] = useState(false);
+  const [findText, setFindText] = useState("");
+  const [replaceText, setReplaceText] = useState("");
+  const [caseSensitive, setCaseSensitive] = useState(false);
+
+  const [followPlayhead, setFollowPlayhead] = useState(true);
+  const [page, setPage] = useState(0);
 
   useEffect(() => {
     setRows(
@@ -50,6 +84,7 @@ export function TranscriptPane({
     );
     setFeedback(null);
     setProgress(null);
+    setPage(0);
   }, [clip.id, clip.transcript_segments]);
 
   useEffect(() => {
@@ -62,30 +97,48 @@ export function TranscriptPane({
         setProgress(event.payload);
       }
     }).then((fn) => {
-      if (disposed) {
-        fn();
-      } else {
-        unlisten = fn;
-      }
+      if (disposed) fn();
+      else unlisten = fn;
     });
 
     return () => {
       disposed = true;
-      if (unlisten) unlisten();
+      unlisten?.();
     };
   }, [clip.id]);
+
+  const activeRowIndex = useMemo(() => {
+    return clip.transcript_segments.findIndex(
+      (s) => currentTimeMs >= s.start_ms && currentTimeMs <= s.end_ms,
+    );
+  }, [clip.transcript_segments, currentTimeMs]);
+
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+
+  useEffect(() => {
+    if (!followPlayhead || activeRowIndex < 0) return;
+    const targetPage = Math.floor(activeRowIndex / PAGE_SIZE);
+    if (targetPage !== page) {
+      setPage(targetPage);
+    }
+  }, [activeRowIndex, followPlayhead, page]);
+
+  const visibleRows = rows.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE);
 
   const handleAddRow = () => {
     const lastEndMs =
       rows.length > 0 ? parseTimestampInput(rows[rows.length - 1].end) ?? 0 : 0;
-    setRows((prev) => [
-      ...prev,
+    const nextRows = [
+      ...rows,
       {
         start: formatTimestamp(lastEndMs),
         end: formatTimestamp(lastEndMs + 3000),
         text: "",
       },
-    ]);
+    ];
+    setRows(nextRows);
+    setPage(Math.floor((nextRows.length - 1) / PAGE_SIZE));
   };
 
   const handleSave = async () => {
@@ -112,9 +165,49 @@ export function TranscriptPane({
     try {
       await onSaveTranscript(parsed);
       setFeedback({ kind: "ok", message: "Transcript saved and indexed." });
+      toast.success("Transcript saved.");
     } catch (err) {
       setFeedback({ kind: "err", message: String(err) });
+      toast.error("Failed to save transcript.");
     }
+  };
+
+  const handleAutoSplit = async () => {
+    setFeedback(null);
+    try {
+      await onAutoSplit(subtitleStyle.max_chars_per_line);
+      setFeedback({ kind: "ok", message: "Captions split into balanced 1 to 2 line segments." });
+      toast.success("Captions auto-split to 2-line chunks.");
+    } catch (err) {
+      setFeedback({ kind: "err", message: String(err) });
+      toast.error("Auto-split failed.");
+    }
+  };
+
+  const handleReplaceAll = () => {
+    if (!findText) {
+      toast.info("Enter text to find first.");
+      return;
+    }
+    const escaped = findText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(escaped, caseSensitive ? "g" : "gi");
+    let count = 0;
+    const updated = rows.map((row) => {
+      const matches = row.text.match(regex);
+      if (!matches) return row;
+      count += matches.length;
+      return { ...row, text: row.text.replace(regex, replaceText) };
+    });
+    if (count === 0) {
+      toast.info(`No matches found for "${findText}".`);
+      return;
+    }
+    setRows(updated);
+    setFeedback({
+      kind: "ok",
+      message: `Replaced ${count} occurrence${count === 1 ? "" : "s"}. Click Save Transcript to persist.`,
+    });
+    toast.success(`Replaced ${count} match${count === 1 ? "" : "es"}.`);
   };
 
   const handleTranscribe = async () => {
@@ -128,15 +221,36 @@ export function TranscriptPane({
       segments_count: 0,
     });
     try {
-      await onTranscribeLocal(language);
+      await onTranscribeLocal(language, glossary);
       setFeedback({ kind: "ok", message: "Local transcription finished." });
+      toast.success("Local transcription completed.");
     } catch (err) {
       setFeedback({ kind: "err", message: String(err) });
+      toast.error("Local transcription failed.");
     } finally {
       setTranscribing(false);
       setProgress(null);
     }
   };
+
+  const handleImport = async () => {
+    setFeedback(null);
+    try {
+      await onImportSrt();
+      setFeedback({ kind: "ok", message: "Subtitle file imported." });
+      toast.success("Subtitle file imported.");
+    } catch (err) {
+      setFeedback({ kind: "err", message: String(err) });
+      toast.error("Failed to import subtitle file.");
+    }
+  };
+
+  const progressPct =
+    progress && progress.total_ms > 0
+      ? Math.max(3, Math.min(99, (progress.current_ms / progress.total_ms) * 100))
+      : progress?.stage === "loading_model"
+        ? 12
+        : 4;
 
   const progressText = (() => {
     if (!progress) return null;
@@ -149,34 +263,17 @@ export function TranscriptPane({
         return "Loading local Whisper model...";
       case "transcribing":
         if (progress.total_ms > 0) {
-          return `Transcribing ${formatDuration(progress.current_ms)} / ${formatDuration(progress.total_ms)} (${progress.segments_count} segments)...`;
+          return `Transcribing ${formatDuration(progress.current_ms)} / ${formatDuration(progress.total_ms)} (${progress.segments_count} captions)`;
         }
-        return `Transcribing (${progress.segments_count} segments)...`;
+        return `Transcribing (${progress.segments_count} captions)`;
       default:
         return "Transcribing...";
     }
   })();
 
-  const handleImport = async () => {
-    setFeedback(null);
-    try {
-      await onImportSrt();
-      setFeedback({ kind: "ok", message: "Subtitle file imported." });
-    } catch (err) {
-      setFeedback({ kind: "err", message: String(err) });
-    }
-  };
-
   return (
-    <section aria-label="Transcript editor" className="border-t pt-5" style={{ borderColor: "var(--border-subtle)" }}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold">Transcript</h3>
-          <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-            Click a timestamp to seek playback. Saving updates FTS5 search and the Markdown file.
-          </p>
-        </div>
-
+    <div className="space-y-4">
+      <section aria-label="Transcription controls" className="studio-card space-y-3 p-4">
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor="stt-lang" className="sr-only">
             Transcription language
@@ -185,8 +282,8 @@ export function TranscriptPane({
             id="stt-lang"
             value={language}
             onChange={(e) => setLanguage(e.target.value)}
-            disabled={busy}
-            className="field-input min-h-[38px] px-2 text-xs"
+            disabled={busy || transcribing}
+            className="field-input min-h-[38px] px-2.5 text-xs"
           >
             <option value="auto">Auto detect</option>
             <option value="id">Indonesian</option>
@@ -197,152 +294,407 @@ export function TranscriptPane({
             type="button"
             onClick={handleTranscribe}
             disabled={busy || transcribing}
-            className="control-surface min-h-[38px] px-3 text-xs font-medium"
+            className="btn-accent flex min-h-[38px] items-center gap-1.5 px-3.5 text-xs"
           >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             {transcribing ? "Transcribing..." : "Transcribe Locally"}
           </button>
 
           <button
             type="button"
-            onClick={handleImport}
-            disabled={busy}
-            className="control-surface min-h-[38px] px-3 text-xs font-medium"
+            onClick={handleAutoSplit}
+            disabled={busy || transcribing || rows.length === 0}
+            className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
           >
+            <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
+            Auto-Split Captions
+          </button>
+
+          <button
+            type="button"
+            onClick={handleImport}
+            disabled={busy || transcribing}
+            className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
+          >
+            <Upload className="h-3.5 w-3.5" aria-hidden="true" />
             Import .srt
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFindOpen((v) => !v)}
+            aria-expanded={findOpen}
+            className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
+          >
+            <Replace className="h-3.5 w-3.5" aria-hidden="true" />
+            Find & Replace
           </button>
 
           <button
             type="button"
             onClick={handleAddRow}
             disabled={busy}
-            className="control-surface min-h-[38px] px-3 text-xs font-medium"
+            className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
           >
-            Add Segment
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Add
           </button>
 
           <button
             type="button"
             onClick={handleSave}
             disabled={busy}
-            className="btn-accent min-h-[38px] px-3 text-xs"
+            className="control-surface ml-auto flex min-h-[38px] items-center gap-1.5 px-3.5 text-xs font-semibold"
           >
+            <Save className="h-3.5 w-3.5" aria-hidden="true" />
             Save Transcript
           </button>
         </div>
-      </div>
 
-      {sttStatus && !sttStatus.available && (
-        <p className="mt-2 text-xs" style={{ color: "var(--text-secondary)" }}>
-          Local STT engine not detected. {sttStatus.install_hint}
-        </p>
-      )}
-
-      {transcribing && progressText && (
-        <p role="status" aria-live="polite" className="font-mono-readout mt-2 text-xs" style={{ color: "var(--text-secondary)" }}>
-          {progressText}
-        </p>
-      )}
-
-      {feedback && (
-        <p
-          role={feedback.kind === "err" ? "alert" : "status"}
-          className="mt-2 text-xs font-medium"
-          style={{ color: feedback.kind === "err" ? "var(--danger)" : "var(--success)" }}
-        >
-          {feedback.message}
-        </p>
-      )}
-
-      {rows.length === 0 ? (
-        <p className="mt-4 text-sm" style={{ color: "var(--text-secondary)" }}>
-          No transcript segments yet. Run local transcription, import an .srt file, or click Add
-          Segment to write timestamped notes.
-        </p>
-      ) : (
-        <div className="mt-4 space-y-2">
-          {rows.map((row, idx) => (
-            <div key={idx} className="grid grid-cols-1 gap-2 sm:grid-cols-[90px_90px_1fr_auto] sm:items-center">
-              <div className="flex items-center gap-1">
-                <label htmlFor={`seg-start-${idx}`} className="sr-only">
-                  Segment {idx + 1} start time
-                </label>
-                <input
-                  id={`seg-start-${idx}`}
-                  type="text"
-                  value={row.start}
-                  onChange={(e) =>
-                    setRows((prev) =>
-                      prev.map((item, i) => (i === idx ? { ...item, start: e.target.value } : item)),
-                    )
-                  }
-                  onDoubleClick={() => {
-                    const ms = parseTimestampInput(row.start);
-                    if (ms !== null) onSeek(ms / 1000);
-                  }}
-                  title="Double-click to seek video"
-                  className="field-input font-mono-readout min-h-[36px] w-full px-2 text-xs"
-                />
-              </div>
-
-              <div className="flex items-center gap-1">
-                <label htmlFor={`seg-end-${idx}`} className="sr-only">
-                  Segment {idx + 1} end time
-                </label>
-                <input
-                  id={`seg-end-${idx}`}
-                  type="text"
-                  value={row.end}
-                  onChange={(e) =>
-                    setRows((prev) =>
-                      prev.map((item, i) => (i === idx ? { ...item, end: e.target.value } : item)),
-                    )
-                  }
-                  className="field-input font-mono-readout min-h-[36px] w-full px-2 text-xs"
-                />
-              </div>
-
-              <div>
-                <label htmlFor={`seg-text-${idx}`} className="sr-only">
-                  Segment {idx + 1} text
-                </label>
-                <input
-                  id={`seg-text-${idx}`}
-                  type="text"
-                  value={row.text}
-                  onChange={(e) =>
-                    setRows((prev) =>
-                      prev.map((item, i) => (i === idx ? { ...item, text: e.target.value } : item)),
-                    )
-                  }
-                  placeholder="Transcript text..."
-                  className="field-input min-h-[36px] w-full px-2.5 text-sm"
-                />
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const ms = parseTimestampInput(row.start);
-                    if (ms !== null) onSeek(ms / 1000);
-                  }}
-                  className="control-surface min-h-[36px] px-2.5 text-xs"
-                >
-                  Seek
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))}
-                  aria-label={`Remove segment ${idx + 1}`}
-                  className="control-surface min-h-[36px] px-2.5 text-xs"
-                >
-                  Remove
-                </button>
-              </div>
-            </div>
-          ))}
+        <div>
+          <label htmlFor="stt-glossary" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+            Technical glossary (optional prompt for Whisper accuracy)
+          </label>
+          <input
+            id="stt-glossary"
+            type="text"
+            value={glossary}
+            onChange={(e) => setGlossary(e.target.value)}
+            placeholder="Example: CrisisSim, Spring Boot, Vaadin, PostgreSQL, JDBC, JaCoCo, SonarQube, Jenkins"
+            className="field-input min-h-[36px] w-full px-3 text-xs"
+          />
         </div>
-      )}
-    </section>
+
+        {sttStatus && !sttStatus.available && (
+          <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+            Local STT engine not detected. {sttStatus.install_hint}
+          </p>
+        )}
+
+        {transcribing && progressText && (
+          <div className="space-y-1.5 pt-1" role="status" aria-live="polite">
+            <div className="progress-track">
+              <div
+                className="progress-fill"
+                style={{ transform: `scaleX(${progressPct / 100})` }}
+              />
+            </div>
+            <p className="font-mono-readout text-xs" style={{ color: "var(--text-secondary)" }}>
+              {progressText}
+            </p>
+          </div>
+        )}
+
+        <AnimatePresence initial={false}>
+          {findOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+              className="flex flex-wrap items-end gap-2 border-t pt-3"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <div className="min-w-[160px] flex-1">
+                <label htmlFor="find-term" className="mb-1 block text-xs" style={{ color: "var(--text-secondary)" }}>
+                  Find
+                </label>
+                <input
+                  id="find-term"
+                  type="text"
+                  value={findText}
+                  onChange={(e) => setFindText(e.target.value)}
+                  placeholder="Misspelled term"
+                  className="field-input min-h-[34px] w-full px-2.5 text-xs"
+                />
+              </div>
+              <div className="min-w-[160px] flex-1">
+                <label htmlFor="replace-term" className="mb-1 block text-xs" style={{ color: "var(--text-secondary)" }}>
+                  Replace with
+                </label>
+                <input
+                  id="replace-term"
+                  type="text"
+                  value={replaceText}
+                  onChange={(e) => setReplaceText(e.target.value)}
+                  placeholder="Correct term"
+                  className="field-input min-h-[34px] w-full px-2.5 text-xs"
+                />
+              </div>
+              <label className="flex min-h-[34px] items-center gap-1.5 text-xs">
+                <input
+                  type="checkbox"
+                  checked={caseSensitive}
+                  onChange={(e) => setCaseSensitive(e.target.checked)}
+                />
+                Case sensitive
+              </label>
+              <button
+                type="button"
+                onClick={handleReplaceAll}
+                className="btn-accent min-h-[34px] px-3 text-xs"
+              >
+                Replace All
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {feedback && (
+          <p
+            role={feedback.kind === "err" ? "alert" : "status"}
+            className="text-xs font-medium"
+            style={{ color: feedback.kind === "err" ? "var(--danger)" : "var(--success)" }}
+          >
+            {feedback.message}
+          </p>
+        )}
+      </section>
+
+      <section aria-label="Subtitle style and placement" className="studio-card space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--text-secondary)" }}>
+            Subtitle Style & Placement (Live Preview + .ASS Export)
+          </h3>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div>
+            <span className="mb-1 block text-xs" style={{ color: "var(--text-secondary)" }}>
+              Preset
+            </span>
+            <select
+              aria-label="Subtitle preset"
+              value={subtitleStyle.preset}
+              onChange={(e) =>
+                onSubtitleStyleChange({
+                  ...subtitleStyle,
+                  preset: e.target.value as SubtitleStyle["preset"],
+                })
+              }
+              className="field-input min-h-[36px] w-full px-2.5 text-xs"
+            >
+              <option value="studio_box">Studio Box</option>
+              <option value="clean_outline">Clean Outline</option>
+              <option value="minimal_cinema">Minimal Cinema</option>
+            </select>
+          </div>
+
+          <div>
+            <span className="mb-1 block text-xs" style={{ color: "var(--text-secondary)" }}>
+              Position
+            </span>
+            <select
+              aria-label="Subtitle position"
+              value={subtitleStyle.position}
+              onChange={(e) =>
+                onSubtitleStyleChange({
+                  ...subtitleStyle,
+                  position: e.target.value as SubtitleStyle["position"],
+                })
+              }
+              className="field-input min-h-[36px] w-full px-2.5 text-xs"
+            >
+              <option value="bottom">Bottom Safe</option>
+              <option value="lower_third">Lower-Third Raised</option>
+              <option value="top">Top</option>
+            </select>
+          </div>
+
+          <div>
+            <span className="mb-1 block text-xs" style={{ color: "var(--text-secondary)" }}>
+              Font size
+            </span>
+            <select
+              aria-label="Subtitle font size"
+              value={subtitleStyle.font_size}
+              onChange={(e) =>
+                onSubtitleStyleChange({
+                  ...subtitleStyle,
+                  font_size: e.target.value as SubtitleStyle["font_size"],
+                })
+              }
+              className="field-input min-h-[36px] w-full px-2.5 text-xs"
+            >
+              <option value="sm">Small (36px)</option>
+              <option value="md">Medium (42px)</option>
+              <option value="lg">Large (48px)</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="sub-margin" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
+              <span>Margin V</span>
+              <span className="font-mono-readout">{subtitleStyle.margin_v}px</span>
+            </label>
+            <input
+              id="sub-margin"
+              type="range"
+              min={24}
+              max={180}
+              step={2}
+              value={subtitleStyle.margin_v}
+              onChange={(e) =>
+                onSubtitleStyleChange({
+                  ...subtitleStyle,
+                  margin_v: Number(e.target.value),
+                })
+              }
+              className="studio-slider mt-1.5 w-full"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="sub-maxchars" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
+              <span>Max chars/line</span>
+              <span className="font-mono-readout">{subtitleStyle.max_chars_per_line}</span>
+            </label>
+            <input
+              id="sub-maxchars"
+              type="range"
+              min={28}
+              max={56}
+              step={2}
+              value={subtitleStyle.max_chars_per_line}
+              onChange={(e) =>
+                onSubtitleStyleChange({
+                  ...subtitleStyle,
+                  max_chars_per_line: Number(e.target.value),
+                })
+              }
+              className="studio-slider mt-1.5 w-full"
+            />
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="Caption segments" className="studio-card p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="font-mono-readout text-xs" style={{ color: "var(--text-secondary)" }}>
+            {rows.length} caption{rows.length === 1 ? "" : "s"}
+            {totalPages > 1 ? ` · page ${safePage + 1}/${totalPages}` : ""}
+          </p>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setFollowPlayhead((v) => !v)}
+              aria-pressed={followPlayhead}
+              className={`flex min-h-[30px] items-center gap-1 px-2.5 text-xs font-medium ${
+                followPlayhead ? "btn-accent" : "control-surface"
+              }`}
+            >
+              <LocateFixed className="h-3 w-3" aria-hidden="true" />
+              Follow Playhead
+            </button>
+
+            {totalPages > 1 && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={safePage === 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  aria-label="Previous page"
+                  className="control-surface flex h-[30px] w-[30px] items-center justify-center"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages - 1}
+                  onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                  aria-label="Next page"
+                  className="control-surface flex h-[30px] w-[30px] items-center justify-center"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {rows.length === 0 ? (
+          <p className="py-4 text-sm" style={{ color: "var(--text-secondary)" }}>
+            No captions yet. Run local transcription, import an .srt file, or click Add to create
+            timestamped segments.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {visibleRows.map((row, localIdx) => {
+              const idx = safePage * PAGE_SIZE + localIdx;
+              const isActive = idx === activeRowIndex;
+              return (
+                <div
+                  key={idx}
+                  className="grid grid-cols-1 gap-2 rounded-[7px] border p-2 sm:grid-cols-[84px_84px_1fr_auto] sm:items-center"
+                  style={{
+                    borderColor: isActive ? "var(--accent)" : "var(--border-subtle)",
+                    backgroundColor: isActive ? "var(--accent-soft)" : "transparent",
+                  }}
+                >
+                  <input
+                    aria-label={`Segment ${idx + 1} start time`}
+                    type="text"
+                    value={row.start}
+                    onChange={(e) =>
+                      setRows((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, start: e.target.value } : item)),
+                      )
+                    }
+                    className="field-input font-mono-readout min-h-[34px] w-full px-2 text-xs"
+                  />
+
+                  <input
+                    aria-label={`Segment ${idx + 1} end time`}
+                    type="text"
+                    value={row.end}
+                    onChange={(e) =>
+                      setRows((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, end: e.target.value } : item)),
+                      )
+                    }
+                    className="field-input font-mono-readout min-h-[34px] w-full px-2 text-xs"
+                  />
+
+                  <input
+                    aria-label={`Segment ${idx + 1} text`}
+                    type="text"
+                    value={row.text}
+                    onChange={(e) =>
+                      setRows((prev) =>
+                        prev.map((item, i) => (i === idx ? { ...item, text: e.target.value } : item)),
+                      )
+                    }
+                    placeholder="Caption text..."
+                    className="field-input min-h-[34px] w-full px-2.5 text-sm"
+                  />
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ms = parseTimestampInput(row.start);
+                        if (ms !== null) onSeek(ms / 1000);
+                      }}
+                      className="control-surface min-h-[34px] px-2.5 text-xs"
+                    >
+                      Seek
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label={`Remove segment ${idx + 1}`}
+                      className="control-surface flex min-h-[34px] w-[34px] items-center justify-center"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
   );
 }

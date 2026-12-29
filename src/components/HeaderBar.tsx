@@ -1,4 +1,14 @@
+import {
+  Cpu,
+  FolderUp,
+  Menu,
+  Moon,
+  Square,
+  Sun,
+  Video,
+} from "lucide-react";
 import { formatDuration } from "../lib/format";
+import type { EffectiveRuntimeConfig } from "../types/clip";
 import { BrandMark } from "./BrandMark";
 
 interface HeaderBarProps {
@@ -8,6 +18,7 @@ interface HeaderBarProps {
   busyAction: boolean;
   recorderPanelOpen: boolean;
   sidebarOpen: boolean;
+  effectiveConfig: EffectiveRuntimeConfig | null;
   onToggleSidebar: () => void;
   onToggleTheme: () => void;
   onOpenRecorderPanel: () => void;
@@ -23,6 +34,7 @@ export function HeaderBar({
   busyAction,
   recorderPanelOpen,
   sidebarOpen,
+  effectiveConfig,
   onToggleSidebar,
   onToggleTheme,
   onOpenRecorderPanel,
@@ -44,14 +56,17 @@ export function HeaderBar({
           onClick={onToggleSidebar}
           aria-expanded={sidebarOpen}
           aria-controls="clip-library-rail"
-          className="control-surface min-h-[44px] px-3 text-sm font-medium lg:hidden"
+          className="control-surface flex min-h-[40px] items-center gap-1.5 px-3 text-sm font-medium lg:hidden"
         >
+          <Menu className="h-4 w-4" aria-hidden="true" />
           Clips
         </button>
+
         <div className="flex items-center gap-2.5">
           <BrandMark />
           <h1 className="text-base font-semibold tracking-tight">ClipContext</h1>
         </div>
+
         {recording && (
           <div
             role="status"
@@ -63,7 +78,7 @@ export function HeaderBar({
             }}
           >
             <span
-              className="inline-block h-2.5 w-2.5 rounded-full"
+              className="inline-block h-2 w-2 rounded-full"
               style={{ backgroundColor: "var(--accent)" }}
               aria-hidden="true"
             />
@@ -79,8 +94,9 @@ export function HeaderBar({
             type="button"
             onClick={onStopRecording}
             disabled={busyAction}
-            className="btn-accent min-h-[44px] px-4 text-sm sm:min-h-[38px]"
+            className="btn-accent flex min-h-[38px] items-center gap-1.5 px-4 text-sm"
           >
+            <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
             {busyAction ? "Saving..." : "Stop Recording"}
           </button>
         ) : (
@@ -89,8 +105,9 @@ export function HeaderBar({
             onClick={onOpenRecorderPanel}
             disabled={busyAction}
             aria-expanded={recorderPanelOpen}
-            className="btn-accent min-h-[44px] px-4 text-sm sm:min-h-[38px]"
+            className="btn-accent flex min-h-[38px] items-center gap-1.5 px-4 text-sm"
           >
+            <Video className="h-4 w-4" aria-hidden="true" />
             Record Screen
           </button>
         )}
@@ -99,17 +116,25 @@ export function HeaderBar({
           type="button"
           onClick={onImportVideo}
           disabled={busyAction || recording}
-          className="control-surface min-h-[44px] px-3.5 text-sm font-medium sm:min-h-[38px]"
+          className="control-surface flex min-h-[38px] items-center gap-1.5 px-3.5 text-sm font-medium"
         >
-          Import Video
+          <FolderUp className="h-4 w-4" aria-hidden="true" />
+          Import
         </button>
 
         <button
           type="button"
           onClick={onOpenEnvironment}
-          className="control-surface min-h-[44px] px-3.5 text-sm font-medium sm:min-h-[38px]"
+          className="control-surface flex min-h-[38px] items-center gap-1.5 px-3.5 text-xs font-medium"
         >
-          Environment
+          <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
+          {effectiveConfig ? (
+            <span className="font-mono-readout">
+              {effectiveConfig.tier} · {effectiveConfig.encoder}
+            </span>
+          ) : (
+            <span>Environment</span>
+          )}
         </button>
 
         <button
@@ -117,9 +142,13 @@ export function HeaderBar({
           onClick={onToggleTheme}
           aria-pressed={theme === "light"}
           aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
-          className="control-surface min-h-[44px] px-3.5 text-sm font-medium sm:min-h-[38px]"
+          className="control-surface flex h-[38px] w-[38px] items-center justify-center"
         >
-          {theme === "dark" ? "Light Theme" : "Dark Theme"}
+          {theme === "dark" ? (
+            <Sun className="h-4 w-4" aria-hidden="true" />
+          ) : (
+            <Moon className="h-4 w-4" aria-hidden="true" />
+          )}
         </button>
       </nav>
     </header>

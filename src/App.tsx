@@ -1,11 +1,16 @@
+import { MotionConfig } from "motion/react";
 import { useCallback, useEffect, useState } from "react";
+import { Toaster, toast } from "sonner";
 import { ClipSidebar } from "./components/ClipSidebar";
 import { ClipWorkspace } from "./components/ClipWorkspace";
 import { EnvironmentDrawer } from "./components/EnvironmentDrawer";
 import { HeaderBar } from "./components/HeaderBar";
 import { RecorderPanel } from "./components/RecorderPanel";
 import {
+  autoSplitTranscript,
+  cancelExport,
   deleteClip,
+  exportSubtitleFile,
   exportVideoClip,
   getAiContextText,
   getClip,
@@ -25,12 +30,14 @@ import {
   transcribeClipLocal,
   updateClipMeta,
 } from "./lib/tauri";
-import type {
-  ClipRecord,
-  ClipSummary,
-  EnvironmentStatus,
-  PerformanceSettings,
-  TranscriptSegment,
+import {
+  DEFAULT_SUBTITLE_STYLE,
+  type ClipRecord,
+  type ClipSummary,
+  type EnvironmentStatus,
+  type PerformanceSettings,
+  type SubtitleStyle,
+  type TranscriptSegment,
 } from "./types/clip";
 
 function readInitialTheme(): "dark" | "light" {
@@ -42,9 +49,21 @@ function readInitialTheme(): "dark" | "light" {
   }
 }
 
+function readInitialSubtitleStyle(): SubtitleStyle {
+  try {
+    const raw = localStorage.getItem("clipcontext-subtitle-style");
+    if (!raw) return DEFAULT_SUBTITLE_STYLE;
+    return { ...DEFAULT_SUBTITLE_STYLE, ...(JSON.parse(raw) as Partial<SubtitleStyle>) };
+  } catch {
+    return DEFAULT_SUBTITLE_STYLE;
+  }
+}
+
 export function App() {
   const inTauri = isTauriRuntime();
   const [theme, setTheme] = useState<"dark" | "light">(readInitialTheme);
+  const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(readInitialSubtitleStyle);
+
   const [clips, setClips] = useState<ClipSummary[]>([]);
   const [allClipsForTags, setAllClipsForTags] = useState<ClipSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -76,9 +95,17 @@ export function App() {
     try {
       localStorage.setItem("clipcontext-theme", theme);
     } catch {
-      // Ignore storage quota errors inside restricted webviews.
+      // Ignore storage errors inside restricted webviews.
     }
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("clipcontext-subtitle-style", JSON.stringify(subtitleStyle));
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [subtitleStyle]);
 
   useEffect(() => {
     document.documentElement.setAttribute(
@@ -198,8 +225,10 @@ export function App() {
       setRecording(status.recording);
       setRecordingStartedMs(status.started_at_ms);
       setRecorderOpen(false);
+      toast.info("Screen recording started.");
     } catch (err) {
       setGlobalError(String(err));
+      toast.error("Failed to start recording.");
     } finally {
       setBusyAction(false);
     }
@@ -215,8 +244,10 @@ export function App() {
       setSelectedId(clip.id);
       setSelectedClip(clip);
       await refreshClips(searchQuery, activeTag);
+      toast.success("Recording saved to library.");
     } catch (err) {
       setGlobalError(String(err));
+      toast.error("Failed to stop recording.");
     } finally {
       setBusyAction(false);
     }
@@ -236,8 +267,10 @@ export function App() {
       setSelectedId(clip.id);
       setSelectedClip(clip);
       await refreshClips(searchQuery, activeTag);
+      toast.success("Video imported.");
     } catch (err) {
       setGlobalError(String(err));
+      toast.error("Failed to import video.");
     } finally {
       setBusyAction(false);
     }
@@ -265,6 +298,17 @@ export function App() {
     }
   };
 
+  const handleAutoSplit = async (id: string, maxCharsPerLine: number) => {
+    setBusyAction(true);
+    try {
+      const updated = await autoSplitTranscript(id, maxCharsPerLine);
+      setSelectedClip(updated);
+      await refreshClips(searchQuery, activeTag);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
   const handleImportSrt = async (id: string) => {
     const picked = await pickSrtFile();
     if (!picked) return;
@@ -278,10 +322,14 @@ export function App() {
     }
   };
 
-  const handleTranscribeLocal = async (id: string, language: string) => {
+  const handleTranscribeLocal = async (
+    id: string,
+    language: string,
+    initialPrompt: string,
+  ) => {
     setBusyAction(true);
     try {
-      const updated = await transcribeClipLocal(id, language);
+      const updated = await transcribeClipLocal(id, language, initialPrompt);
       setSelectedClip(updated);
       await refreshClips(searchQuery, activeTag);
     } finally {
@@ -294,10 +342,29 @@ export function App() {
     startSec: number,
     endSec: number | null,
     burnSubtitles: boolean,
+    style: SubtitleStyle,
   ) => {
     setBusyAction(true);
     try {
-      return await exportVideoClip(id, startSec, endSec, burnSubtitles);
+      return await exportVideoClip(id, startSec, endSec, burnSubtitles, style);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleCancelExport = async () => {
+    await cancelExport();
+  };
+
+  const handleExportSubtitle = async (
+    id: string,
+    format: "srt" | "ass" | "vtt",
+    style: SubtitleStyle,
+    destinationPath: string | null,
+  ) => {
+    setBusyAction(true);
+    try {
+      return await exportSubtitleFile(id, format, style, destinationPath);
     } finally {
       setBusyAction(false);
     }
@@ -331,6 +398,7 @@ export function App() {
             }
           : prev,
       );
+      toast.success(`Profile set to ${bundle.effective.tier} (${bundle.effective.encoder}).`);
     } finally {
       setEnvSaving(false);
     }
@@ -345,122 +413,134 @@ export function App() {
         setSelectedClip(null);
       }
       await refreshClips(searchQuery, activeTag);
+      toast.success("Clip deleted.");
     } finally {
       setBusyAction(false);
     }
   };
 
   return (
-    <div className="app-shell">
-      <HeaderBar
-        theme={theme}
-        recording={recording}
-        elapsedMs={elapsedMs}
-        busyAction={busyAction}
-        recorderPanelOpen={recorderOpen}
-        sidebarOpen={sidebarMobileOpen}
-        onToggleSidebar={() => setSidebarMobileOpen((v) => !v)}
-        onToggleTheme={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
-        onOpenRecorderPanel={() => setRecorderOpen((v) => !v)}
-        onStopRecording={handleStopRecording}
-        onImportVideo={handleImportVideo}
-        onOpenEnvironment={() => setEnvOpen(true)}
-      />
-
-      {!inTauri && (
-        <div
-          role="status"
-          className="border-b px-4 py-2 text-xs"
-          style={{
-            backgroundColor: "var(--bg-elevated)",
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-secondary)",
-          }}
-        >
-          Browser preview mode: native recording, SQLite search, and FFmpeg exports require running{" "}
-          <span className="font-mono-readout">npm run tauri dev</span>.
-        </div>
-      )}
-
-      {globalError && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-3 border-b px-4 py-2 text-xs"
-          style={{
-            backgroundColor: "var(--bg-elevated)",
-            borderColor: "var(--danger)",
-          }}
-        >
-          <span style={{ color: "var(--danger)" }}>{globalError}</span>
-          <button
-            type="button"
-            onClick={() => setGlobalError(null)}
-            className="control-surface min-h-[28px] px-2.5 text-xs"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      <RecorderPanel
-        open={recorderOpen && !recording}
-        audioDevices={env?.audio_devices ?? []}
-        busy={busyAction}
-        onStart={handleStartRecording}
-        onCancel={() => setRecorderOpen(false)}
-      />
-
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <ClipSidebar
-          clips={clips}
-          allClipsForTags={allClipsForTags}
-          selectedId={selectedId}
-          searchQuery={searchQuery}
-          activeTag={activeTag}
-          loading={listLoading}
-          error={listError}
-          openMobile={sidebarMobileOpen}
-          onSearchChange={setSearchQuery}
-          onTagSelect={setActiveTag}
-          onSelectClip={setSelectedId}
-          onRetry={() => void refreshClips(searchQuery, activeTag)}
-          onClearFilters={() => {
-            setSearchQuery("");
-            setActiveTag(null);
-          }}
-          onStartRecord={() => setRecorderOpen(true)}
+    <MotionConfig reducedMotion={env?.effective.reduced_effects ? "always" : "user"}>
+      <div className="app-shell">
+        <HeaderBar
+          theme={theme}
+          recording={recording}
+          elapsedMs={elapsedMs}
+          busyAction={busyAction}
+          recorderPanelOpen={recorderOpen}
+          sidebarOpen={sidebarMobileOpen}
+          effectiveConfig={env?.effective ?? null}
+          onToggleSidebar={() => setSidebarMobileOpen((v) => !v)}
+          onToggleTheme={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+          onOpenRecorderPanel={() => setRecorderOpen((v) => !v)}
+          onStopRecording={handleStopRecording}
           onImportVideo={handleImportVideo}
-          onCloseMobile={() => setSidebarMobileOpen(false)}
+          onOpenEnvironment={() => setEnvOpen(true)}
         />
 
-        <ClipWorkspace
-          clip={selectedClip}
-          loading={clipLoading}
-          sttStatus={env?.stt ?? null}
+        {!inTauri && (
+          <div
+            role="status"
+            className="border-b px-4 py-2 text-xs"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            Browser preview mode: native recording, SQLite search, and FFmpeg exports require
+            running <span className="font-mono-readout">npm run tauri dev</span>.
+          </div>
+        )}
+
+        {globalError && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 border-b px-4 py-2 text-xs"
+            style={{
+              backgroundColor: "var(--bg-elevated)",
+              borderColor: "var(--danger)",
+            }}
+          >
+            <span style={{ color: "var(--danger)" }}>{globalError}</span>
+            <button
+              type="button"
+              onClick={() => setGlobalError(null)}
+              className="control-surface min-h-[28px] px-2.5 text-xs"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <RecorderPanel
+          open={recorderOpen && !recording}
+          audioDevices={env?.audio_devices ?? []}
           busy={busyAction}
-          onSaveMeta={handleSaveMeta}
-          onSaveTranscript={handleSaveTranscript}
-          onImportSrt={handleImportSrt}
-          onTranscribeLocal={handleTranscribeLocal}
-          onExportVideo={handleExportVideo}
-          onCopyAiContext={handleCopyAiContext}
-          onOpenPath={handleOpenPath}
-          onDeleteClip={handleDeleteClip}
+          onStart={handleStartRecording}
+          onCancel={() => setRecorderOpen(false)}
         />
-      </div>
 
-      <EnvironmentDrawer
-        open={envOpen}
-        loading={envLoading}
-        savingSettings={envSaving}
-        error={envError}
-        env={env}
-        inTauri={inTauri}
-        onRefresh={() => void refreshEnv()}
-        onSaveSettings={handleSavePerformanceSettings}
-        onOpenDataDir={(dir) => void handleOpenPath(dir)}
-        onClose={() => setEnvOpen(false)}
-      />
-    </div>
+        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+          <ClipSidebar
+            clips={clips}
+            allClipsForTags={allClipsForTags}
+            selectedId={selectedId}
+            searchQuery={searchQuery}
+            activeTag={activeTag}
+            loading={listLoading}
+            error={listError}
+            openMobile={sidebarMobileOpen}
+            onSearchChange={setSearchQuery}
+            onTagSelect={setActiveTag}
+            onSelectClip={setSelectedId}
+            onRetry={() => void refreshClips(searchQuery, activeTag)}
+            onClearFilters={() => {
+              setSearchQuery("");
+              setActiveTag(null);
+            }}
+            onStartRecord={() => setRecorderOpen(true)}
+            onImportVideo={handleImportVideo}
+            onCloseMobile={() => setSidebarMobileOpen(false)}
+          />
+
+          <ClipWorkspace
+            clip={selectedClip}
+            loading={clipLoading}
+            sttStatus={env?.stt ?? null}
+            effectiveConfig={env?.effective ?? null}
+            subtitleStyle={subtitleStyle}
+            busy={busyAction}
+            onSubtitleStyleChange={setSubtitleStyle}
+            onSaveMeta={handleSaveMeta}
+            onSaveTranscript={handleSaveTranscript}
+            onAutoSplit={handleAutoSplit}
+            onImportSrt={handleImportSrt}
+            onTranscribeLocal={handleTranscribeLocal}
+            onExportVideo={handleExportVideo}
+            onCancelExport={handleCancelExport}
+            onExportSubtitle={handleExportSubtitle}
+            onCopyAiContext={handleCopyAiContext}
+            onOpenPath={handleOpenPath}
+            onDeleteClip={handleDeleteClip}
+          />
+        </div>
+
+        <EnvironmentDrawer
+          open={envOpen}
+          loading={envLoading}
+          savingSettings={envSaving}
+          error={envError}
+          env={env}
+          inTauri={inTauri}
+          onRefresh={() => void refreshEnv()}
+          onSaveSettings={handleSavePerformanceSettings}
+          onOpenDataDir={(dir) => void handleOpenPath(dir)}
+          onClose={() => setEnvOpen(false)}
+        />
+
+        <Toaster theme={theme} position="bottom-right" richColors closeButton />
+      </div>
+    </MotionConfig>
   );
 }

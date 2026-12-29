@@ -2,35 +2,41 @@
 
 :root,
 :root[data-theme="dark"] {
-  --bg-canvas: #161513;
-  --bg-surface: #1f1d1a;
-  --bg-elevated: #282521;
+  --bg-canvas: #141311;
+  --bg-surface: #1d1b18;
+  --bg-elevated: #272420;
+  --bg-stage: #0c0b0a;
   --text-primary: #f3f1ec;
   --text-secondary: #b5afa6;
-  --border-subtle: #35312c;
-  --border-control: #7a736a;
+  --border-subtle: #332f2a;
+  --border-control: #6e675f;
   --accent: #e65a2b;
   --accent-btn-bg: #c84317;
   --accent-btn-fg: #ffffff;
+  --accent-soft: rgba(230, 90, 43, 0.16);
   --danger: #e56b6f;
   --danger-btn-bg: #b4232c;
   --danger-btn-fg: #ffffff;
-  --success: #75b798;
+  --success: #66b88e;
   --focus-ring: #e65a2b;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   color-scheme: dark;
 }
 
 :root[data-theme="light"] {
-  --bg-canvas: #f6f4ef;
+  --bg-canvas: #f5f2ec;
   --bg-surface: #ffffff;
-  --bg-elevated: #ece8df;
+  --bg-elevated: #ebe7de;
+  --bg-stage: #121110;
   --text-primary: #1b1917;
   --text-secondary: #57524b;
-  --border-subtle: #ddd7cc;
+  --border-subtle: #dcd6ca;
   --border-control: #736c64;
   --accent: #c23e14;
   --accent-btn-bg: #c23e14;
   --accent-btn-fg: #ffffff;
+  --accent-soft: rgba(194, 62, 20, 0.12);
   --danger: #9f1d26;
   --danger-btn-bg: #9f1d26;
   --danger-btn-fg: #ffffff;
@@ -70,7 +76,7 @@
   :disabled,
   [aria-disabled="true"] {
     cursor: not-allowed;
-    opacity: 0.55;
+    opacity: 0.52;
   }
 
   :focus-visible {
@@ -88,6 +94,14 @@
   }
 }
 
+:root[data-reduced-effects="true"] *,
+:root[data-reduced-effects="true"] *::before,
+:root[data-reduced-effects="true"] *::after {
+  transition-duration: 0.001ms !important;
+  animation-duration: 0.001ms !important;
+  backdrop-filter: none !important;
+}
+
 .app-shell {
   min-height: 100vh;
   display: flex;
@@ -96,30 +110,35 @@
   color: var(--text-primary);
 }
 
+.studio-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+
 .control-surface {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-control);
   color: var(--text-primary);
-  border-radius: 6px;
+  border-radius: 7px;
+  transition: transform 140ms var(--ease-out), background-color 140ms ease, border-color 140ms ease;
 }
 
-.control-surface:hover:not(:disabled) {
-  background-color: var(--bg-elevated);
+.control-surface:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .btn-accent {
   background-color: var(--accent-btn-bg);
   color: var(--accent-btn-fg);
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 7px;
   font-weight: 500;
-}
-
-.btn-accent:hover:not(:disabled) {
-  filter: brightness(1.08);
+  transition: transform 140ms var(--ease-out), filter 140ms ease, background-color 140ms ease;
 }
 
 .btn-accent:active:not(:disabled) {
+  transform: scale(0.97);
   filter: brightness(0.95);
 }
 
@@ -127,17 +146,58 @@
   background-color: var(--danger-btn-bg);
   color: var(--danger-btn-fg);
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 7px;
   font-weight: 500;
+  transition: transform 140ms var(--ease-out), filter 140ms ease;
+}
+
+.btn-danger:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .control-surface:hover:not(:disabled) {
+    background-color: var(--bg-elevated);
+  }
+  .btn-accent:hover:not(:disabled),
+  .btn-danger:hover:not(:disabled) {
+    filter: brightness(1.09);
+  }
 }
 
 .field-input {
   background-color: var(--bg-canvas);
   border: 1px solid var(--border-control);
   color: var(--text-primary);
-  border-radius: 6px;
+  border-radius: 7px;
+  transition: border-color 140ms ease;
+}
+
+.field-input:focus {
+  border-color: var(--accent);
+}
+
+.progress-track {
+  height: 6px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 999px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.progress-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  background-color: var(--accent);
+  transition: transform 140ms linear;
 }
 
 dialog::backdrop {
-  background: rgba(0, 0, 0, 0.58);
+  background: rgba(0, 0, 0, 0.62);
+}
+
+input[type="range"].studio-slider {
+  accent-color: var(--accent);
 }

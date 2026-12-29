@@ -7,6 +7,7 @@ import {
   formatSrtFromSegments,
   formatTimestamp,
   parseTimestampInput,
+  wrapCaptionLines,
 } from "./format";
 
 describe("format utilities", () => {
@@ -75,5 +76,15 @@ describe("format utilities", () => {
     });
     expect(ctx).toContain("Title: Save Regression");
     expect(ctx).toContain("[00:01.0] Bug occurs on save");
+  });
+
+  it("wraps long captions into two balanced lines", () => {
+    const wrapped = wrapCaptionLines(
+      "Operator menugaskan unit medis dan logistik menuju lokasi bencana banjir",
+      42,
+    );
+    const lines = wrapped.split("\n");
+    expect(lines.length).toBe(2);
+    expect(Math.abs(lines[0].length - lines[1].length)).toBeLessThan(12);
   });
 });

@@ -86,6 +86,34 @@ export function parseTimestampInput(raw: string): number | null {
   return (minutes * 60 + seconds) * 1000 + millis;
 }
 
+export function wrapCaptionLines(text: string, maxCharsPerLine = 42): string {
+  const clean = text.trim().replace(/\s+/g, " ");
+  const maxLen = Math.max(22, Math.min(64, Math.round(maxCharsPerLine)));
+  if (clean.length <= maxLen) {
+    return clean;
+  }
+  const midpoint = Math.floor(clean.length / 2);
+  let bestSplit = -1;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < clean.length; i += 1) {
+    if (clean[i] === " ") {
+      const dist = Math.abs(i - midpoint);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestSplit = i;
+      }
+    }
+  }
+  if (bestSplit > 0) {
+    const left = clean.slice(0, bestSplit).trim();
+    const right = clean.slice(bestSplit + 1).trim();
+    if (left && right) {
+      return `${left}\n${right}`;
+    }
+  }
+  return clean;
+}
+
 export function formatSrtFromSegments(segments: TranscriptSegment[]): string {
   const toSrtTime = (ms: number): string => {
     const safe = Math.max(0, Math.round(ms));

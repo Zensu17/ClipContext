@@ -1,0 +1,416 @@
+import { listen } from "@tauri-apps/api/event";
+import { Download, FileText, Film, FolderOpen, XCircle } from "lucide-react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { formatDuration } from "../lib/format";
+import { isTauriRuntime, pickSubtitleSavePath } from "../lib/tauri";
+import type {
+  ClipRecord,
+  EffectiveRuntimeConfig,
+  ExportProgressEvent,
+  SubtitleExportProgressEvent,
+  SubtitleStyle,
+} from "../types/clip";
+
+interface ExportPaneProps {
+  clip: ClipRecord;
+  effectiveConfig: EffectiveRuntimeConfig | null;
+  subtitleStyle: SubtitleStyle;
+  startSec: number;
+  endSec: number;
+  busy: boolean;
+  onTrimChange: (startSec: number, endSec: number) => void;
+  onExportVideo: (
+    id: string,
+    startSec: number,
+    endSec: number | null,
+    burnSubtitles: boolean,
+    subtitleStyle: SubtitleStyle,
+  ) => Promise<string>;
+  onCancelExport: () => Promise<void>;
+  onExportSubtitle: (
+    id: string,
+    format: "srt" | "ass" | "vtt",
+    style: SubtitleStyle,
+    destinationPath: string | null,
+  ) => Promise<string>;
+  onOpenPath: (path: string) => Promise<void>;
+}
+
+const PRESET_LABELS: Record<SubtitleStyle["preset"], string> = {
+  studio_box: "Studio Box",
+  clean_outline: "Clean Outline",
+  minimal_cinema: "Minimal Cinema",
+};
+
+export function ExportPane({
+  clip,
+  effectiveConfig,
+  subtitleStyle,
+  startSec,
+  endSec,
+  busy,
+  onTrimChange,
+  onExportVideo,
+  onCancelExport,
+  onExportSubtitle,
+  onOpenPath,
+}: ExportPaneProps) {
+  const hasTranscript = clip.transcript_segments.length > 0;
+  const [burnSubtitles, setBurnSubtitles] = useState(hasTranscript);
+  const [exportingVideo, setExportingVideo] = useState(false);
+  const [exportProgress, setExportProgress] = useState<ExportProgressEvent | null>(null);
+  const [exportOutput, setExportOutput] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  const [subFormat, setSubFormat] = useState<"ass" | "srt" | "vtt">("ass");
+  const [exportingSub, setExportingSub] = useState(false);
+  const [subProgress, setSubProgress] = useState<SubtitleExportProgressEvent | null>(null);
+  const [subOutput, setSubOutput] = useState<string | null>(null);
+  const [subError, setSubError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setBurnSubtitles(clip.transcript_segments.length > 0);
+    setExportOutput(null);
+    setExportError(null);
+    setExportProgress(null);
+    setSubOutput(null);
+    setSubError(null);
+    setSubProgress(null);
+  }, [clip.id]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let unVideo: (() => void) | undefined;
+    let unSub: (() => void) | undefined;
+
+    void listen<ExportProgressEvent>("export-progress", (evt) => {
+      if (evt.payload.clip_id === clip.id) {
+        setExportProgress(evt.payload);
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unVideo = fn;
+    });
+
+    void listen<SubtitleExportProgressEvent>("subtitle-export-progress", (evt) => {
+      if (evt.payload.clip_id === clip.id) {
+        setSubProgress(evt.payload);
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unSub = fn;
+    });
+
+    return () => {
+      disposed = true;
+      unVideo?.();
+      unSub?.();
+    };
+  }, [clip.id]);
+
+  const handleVideoExport = async () => {
+    if (startSec < 0) {
+      setExportError("Start time must be 0 or greater.");
+      return;
+    }
+    if (endSec <= startSec) {
+      setExportError("End time must be greater than start time.");
+      return;
+    }
+    setExportError(null);
+    setExportOutput(null);
+    setExportingVideo(true);
+    setExportProgress({
+      clip_id: clip.id,
+      stage: "starting",
+      current_ms: 0,
+      total_ms: Math.round((endSec - startSec) * 1000),
+      percent: 0,
+      speed: "",
+      encoder: effectiveConfig?.encoder ?? "auto",
+    });
+
+    try {
+      const outPath = await onExportVideo(clip.id, startSec, endSec, burnSubtitles, subtitleStyle);
+      setExportOutput(outPath);
+      toast.success("Video export completed.");
+    } catch (err) {
+      const msg = String(err);
+      setExportError(msg);
+      if (msg.toLowerCase().includes("cancel")) {
+        toast.info("Video export cancelled.");
+      } else {
+        toast.error("Video export failed.");
+      }
+    } finally {
+      setExportingVideo(false);
+    }
+  };
+
+  const handleCancel = async () => {
+    try {
+      await onCancelExport();
+    } catch (err) {
+      toast.error(`Cancel failed: ${String(err)}`);
+    }
+  };
+
+  const handleSubtitleExport = async (saveAs: boolean) => {
+    setSubError(null);
+    setSubOutput(null);
+    let destination: string | null = null;
+    if (saveAs) {
+      const safeName =
+        clip.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 40) || "clip";
+      destination = await pickSubtitleSavePath(`${safeName}.${subFormat}`, subFormat);
+      if (!destination) return;
+    }
+
+    setExportingSub(true);
+    try {
+      const outPath = await onExportSubtitle(clip.id, subFormat, subtitleStyle, destination);
+      setSubOutput(outPath);
+      toast.success(`Exported .${subFormat} subtitle file.`);
+    } catch (err) {
+      setSubError(String(err));
+      toast.error("Subtitle export failed.");
+    } finally {
+      setExportingSub(false);
+    }
+  };
+
+  const pct = Math.max(0, Math.min(100, exportProgress?.percent ?? 0));
+
+  return (
+    <div className="space-y-4">
+      <section aria-label="Export MP4 video" className="studio-card space-y-4 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Film className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
+            <h3 className="text-sm font-semibold">Export Video (MP4)</h3>
+          </div>
+          {effectiveConfig && (
+            <span
+              className="font-mono-readout rounded-[6px] border px-2 py-0.5 text-[11px]"
+              style={{
+                borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--bg-elevated)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              {effectiveConfig.encoder} · {effectiveConfig.tier}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="w-28">
+            <label htmlFor="exp-start" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+              Start (sec)
+            </label>
+            <input
+              id="exp-start"
+              type="number"
+              step="0.1"
+              min="0"
+              value={startSec}
+              onChange={(e) => onTrimChange(Math.max(0, Number(e.target.value) || 0), endSec)}
+              className="field-input font-mono-readout min-h-[38px] w-full px-2.5 text-sm"
+            />
+          </div>
+
+          <div className="w-28">
+            <label htmlFor="exp-end" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+              End (sec)
+            </label>
+            <input
+              id="exp-end"
+              type="number"
+              step="0.1"
+              min="0"
+              value={endSec}
+              onChange={(e) => onTrimChange(startSec, Math.max(startSec + 0.1, Number(e.target.value) || startSec + 0.1))}
+              className="field-input font-mono-readout min-h-[38px] w-full px-2.5 text-sm"
+            />
+          </div>
+
+          <label className="flex min-h-[38px] items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={burnSubtitles}
+              disabled={!hasTranscript || exportingVideo}
+              onChange={(e) => setBurnSubtitles(e.target.checked)}
+              className="h-4 w-4"
+            />
+            <span>
+              Burn styled subtitles (.ass · {PRESET_LABELS[subtitleStyle.preset]})
+            </span>
+          </label>
+        </div>
+
+        {!hasTranscript && (
+          <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+            Add or transcribe captions in the Captions & Style tab to enable subtitle burn-in.
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleVideoExport}
+            disabled={busy || exportingVideo}
+            className="btn-accent flex min-h-[40px] items-center gap-2 px-4 text-sm"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            {exportingVideo ? "Exporting MP4..." : "Export MP4"}
+          </button>
+
+          {exportingVideo && (
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="control-surface flex min-h-[40px] items-center gap-1.5 px-3.5 text-sm font-medium"
+              style={{ color: "var(--danger)" }}
+            >
+              <XCircle className="h-4 w-4" aria-hidden="true" />
+              Cancel Export
+            </button>
+          )}
+        </div>
+
+        {exportingVideo && exportProgress && (
+          <div className="space-y-1.5 pt-1" role="status" aria-live="polite">
+            <div className="progress-track">
+              <div
+                className="progress-fill"
+                style={{ transform: `scaleX(${Math.max(0.02, pct / 100)})` }}
+              />
+            </div>
+            <div className="font-mono-readout flex flex-wrap justify-between gap-2 text-xs" style={{ color: "var(--text-secondary)" }}>
+              <span>
+                {Math.round(pct)}% · {formatDuration(exportProgress.current_ms)} /{" "}
+                {formatDuration(exportProgress.total_ms)}
+              </span>
+              <span>
+                {exportProgress.encoder}
+                {exportProgress.speed ? ` · ${exportProgress.speed}` : ""}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {exportError && (
+          <p role="alert" className="text-xs font-medium" style={{ color: "var(--danger)" }}>
+            {exportError}
+          </p>
+        )}
+
+        {exportOutput && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[7px] border p-3 text-xs" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-elevated)" }}>
+            <div className="min-w-0 flex-1">
+              <span className="font-medium" style={{ color: "var(--success)" }}>
+                MP4 exported:
+              </span>{" "}
+              <span className="font-mono-readout break-all">{exportOutput}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void onOpenPath(exportOutput)}
+              className="control-surface flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium"
+            >
+              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              Show File
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section aria-label="Export subtitle file" className="studio-card space-y-4 p-4">
+        <div className="flex items-center gap-2">
+          <FileText className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
+          <h3 className="text-sm font-semibold">Export Subtitle File</h3>
+        </div>
+
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Subtitle format">
+          {(
+            [
+              { id: "ass", label: ".ass (Styled Studio)" },
+              { id: "srt", label: ".srt (2-Line Wrapped)" },
+              { id: "vtt", label: ".vtt (WebVTT)" },
+            ] as const
+          ).map((fmt) => (
+            <button
+              key={fmt.id}
+              type="button"
+              onClick={() => setSubFormat(fmt.id)}
+              aria-pressed={subFormat === fmt.id}
+              className={`min-h-[36px] px-3 text-xs font-medium ${
+                subFormat === fmt.id ? "btn-accent" : "control-surface"
+              }`}
+            >
+              {fmt.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={!hasTranscript || exportingSub || busy}
+            onClick={() => void handleSubtitleExport(false)}
+            className="btn-accent flex min-h-[38px] items-center gap-2 px-4 text-sm"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            {exportingSub ? "Exporting..." : `Quick Export .${subFormat}`}
+          </button>
+
+          <button
+            type="button"
+            disabled={!hasTranscript || exportingSub || busy}
+            onClick={() => void handleSubtitleExport(true)}
+            className="control-surface min-h-[38px] px-4 text-sm font-medium"
+          >
+            Save As...
+          </button>
+        </div>
+
+        {subProgress && exportingSub && (
+          <p role="status" className="font-mono-readout text-xs" style={{ color: "var(--text-secondary)" }}>
+            Formatting .{subProgress.format} subtitle file...
+          </p>
+        )}
+
+        {subError && (
+          <p role="alert" className="text-xs font-medium" style={{ color: "var(--danger)" }}>
+            {subError}
+          </p>
+        )}
+
+        {subOutput && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[7px] border p-3 text-xs" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-elevated)" }}>
+            <div className="min-w-0 flex-1">
+              <span className="font-medium" style={{ color: "var(--success)" }}>
+                Subtitle exported:
+              </span>{" "}
+              <span className="font-mono-readout break-all">{subOutput}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void onOpenPath(subOutput)}
+              className="control-surface flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium"
+            >
+              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              Show File
+            </button>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

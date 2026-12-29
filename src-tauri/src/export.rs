@@ -181,6 +181,7 @@ pub fn chunk_segments_for_captions(
     out
 }
 
+#[cfg(test)]
 pub fn format_srt(segments: &[TranscriptSegment]) -> String {
     let mut out = String::new();
     for (idx, seg) in segments.iter().enumerate() {
