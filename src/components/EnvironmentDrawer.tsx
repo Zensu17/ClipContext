@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { Cpu, FolderOpen, RefreshCw, SlidersHorizontal, X } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { EnvironmentStatus, PerformanceSettings } from "../types/clip";
 
 interface EnvironmentDrawerProps {
@@ -14,6 +17,34 @@ interface EnvironmentDrawerProps {
   onClose: () => void;
 }
 
+const WHISPER_MODEL_OPTIONS = [
+  { id: "auto", label: "Auto", desc: "Otomatis sesuai spesifikasi PC" },
+  { id: "tiny", label: "tiny", desc: "Sangat Cepat (~75 MB · dasar)" },
+  { id: "base", label: "base", desc: "Ringan / Low-End (~145 MB)" },
+  { id: "small", label: "small", desc: "Seimbang (~480 MB)" },
+  { id: "medium", label: "medium", desc: "Akurasi Tinggi (~1.5 GB)" },
+  {
+    id: "large-v3-turbo",
+    label: "large-v3-turbo",
+    desc: "Terbaik untuk Indonesia & Teknis (~1.6 GB)",
+  },
+];
+
+function friendlyEncoderName(enc: string): string {
+  switch (enc) {
+    case "h264_nvenc":
+      return "NVIDIA NVENC (GPU Cepat)";
+    case "h264_qsv":
+      return "Intel QuickSync (GPU)";
+    case "h264_amf":
+      return "AMD AMF (GPU)";
+    case "libx264":
+      return "CPU x264 (Universal / Aman)";
+    default:
+      return enc;
+  }
+}
+
 export function EnvironmentDrawer({
   open,
   loading,
@@ -26,8 +57,8 @@ export function EnvironmentDrawer({
   onOpenDataDir,
   onClose,
 }: EnvironmentDrawerProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const triggerRef = useRef<HTMLElement | null>(null);
+  const { t } = useTranslation();
+  const [tab, setTab] = useState<"general" | "system">("general");
   const [draft, setDraft] = useState<PerformanceSettings>({
     profile: "auto",
     video_encoder: "auto",
@@ -44,317 +75,376 @@ export function EnvironmentDrawer({
   }, [env?.settings]);
 
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    if (open && !dialog.open) {
-      triggerRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setSaveMessage(null);
-      dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
-      triggerRef.current?.focus();
-    }
-  }, [open]);
+    if (!open) return;
+    setSaveMessage(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaveMessage(null);
     try {
       await onSaveSettings(draft);
-      setSaveMessage({ kind: "ok", text: "Performance settings saved." });
+      setSaveMessage({ kind: "ok", text: t("settings.saved") });
     } catch (err) {
       setSaveMessage({ kind: "err", text: String(err) });
     }
   };
 
+  const cachedModels = env?.hardware.cached_whisper_models ?? [];
+  const cudaReady = Boolean(env?.hardware.cuda_whisper_ready);
+
   return (
-    <dialog
-      ref={dialogRef}
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      onClose={() => {
-        if (open) onClose();
-      }}
-      aria-labelledby="env-dialog-title"
-      className="m-auto max-h-[90vh] w-[min(94vw,600px)] overflow-y-auto rounded-[10px] border p-5"
-      style={{
-        backgroundColor: "var(--bg-surface)",
-        borderColor: "var(--border-control)",
-        color: "var(--text-primary)",
-      }}
-    >
-      <div className="flex items-center justify-between gap-4 border-b pb-3" style={{ borderColor: "var(--border-subtle)" }}>
-        <h2 id="env-dialog-title" className="text-base font-semibold">
-          Environment & Performance
-        </h2>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onRefresh}
-            disabled={!inTauri || loading}
-            className="control-surface min-h-[36px] px-3 text-xs font-medium"
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="env-dialog-title"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.14 }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ backgroundColor: "rgba(5, 8, 15, 0.68)", backdropFilter: "blur(4px)" }}
+          onClick={onClose}
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.97, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: 6 }}
+            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            className="studio-card flex max-h-[88vh] w-full max-w-[640px] flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
           >
-            Refresh
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="control-surface min-h-[36px] px-3 text-xs font-medium"
-          >
-            Close
-          </button>
-        </div>
-      </div>
-
-      <div className="mt-4 space-y-5 text-sm">
-        {!inTauri && (
-          <p style={{ color: "var(--text-secondary)" }}>
-            Desktop backend checks are unavailable in a browser preview. Launch with{" "}
-            <span className="font-mono-readout">npm run tauri dev</span> to inspect hardware,
-            FFmpeg, audio devices, and performance settings.
-          </p>
-        )}
-
-        {inTauri && loading && (
-          <p style={{ color: "var(--text-secondary)" }}>Detecting local hardware and tools...</p>
-        )}
-
-        {inTauri && !loading && error && (
-          <div className="rounded-[6px] border p-3" style={{ borderColor: "var(--danger)" }}>
-            <p className="font-medium" style={{ color: "var(--danger)" }}>
-              Environment check failed
-            </p>
-            <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
-              {error}
-            </p>
-          </div>
-        )}
-
-        {inTauri && !loading && !error && env && (
-          <>
-            <dl className="space-y-3">
-              <div>
-                <dt className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                  Detected hardware
-                </dt>
-                <dd className="font-mono-readout mt-0.5 text-xs">
-                  {env.hardware.logical_cores} logical cores · {env.hardware.total_ram_gb.toFixed(1)}{" "}
-                  GB RAM · recommended: {env.hardware.recommended_tier}
-                </dd>
-                <dd className="font-mono-readout mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>
-                  Verified encoders: {env.hardware.available_encoders.join(", ")}
-                </dd>
-              </div>
-
-              <div>
-                <dt className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                  Active runtime profile
-                </dt>
-                <dd className="font-mono-readout mt-0.5 text-xs">
-                  {env.effective.tier} · {env.effective.encoder} · {env.effective.record_fps} fps
-                  {env.effective.record_scale_height
-                    ? ` (max ${env.effective.record_scale_height}p)`
-                    : ""}
-                  {" · "}Whisper {env.effective.whisper_model} ({env.effective.whisper_device}, beam{" "}
-                  {env.effective.whisper_beam_size})
-                </dd>
-              </div>
-
-              <div>
-                <dt className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                  FFmpeg
-                </dt>
-                <dd className="mt-0.5">
-                  {env.ffmpeg.available ? (
-                    <span>
-                      Ready ({env.ffmpeg.ffprobe_available ? "ffprobe ready" : "ffprobe missing"})
-                    </span>
-                  ) : (
-                    <span style={{ color: "var(--danger)" }}>Not found in PATH</span>
-                  )}
-                  {env.ffmpeg.version && (
-                    <p className="font-mono-readout mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>
-                      {env.ffmpeg.version}
-                    </p>
-                  )}
-                </dd>
-              </div>
-
-              <div>
-                <dt className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                  Audio input devices (DirectShow)
-                </dt>
-                <dd className="mt-0.5">
-                  {env.audio_devices.length > 0 ? (
-                    <ul className="space-y-0.5">
-                      {env.audio_devices.map((dev) => (
-                        <li key={dev} className="font-mono-readout text-xs">
-                          {dev}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <span style={{ color: "var(--text-secondary)" }}>
-                      No microphone detected. Screen-only capture remains available.
-                    </span>
-                  )}
-                </dd>
-              </div>
-
-              <div>
-                <dt className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                  Local transcription engine
-                </dt>
-                <dd className="mt-0.5">
-                  {env.stt.available ? (
-                    <span>Ready ({env.stt.engine_name})</span>
-                  ) : (
-                    <div>
-                      <span style={{ color: "var(--text-secondary)" }}>Not installed</span>
-                      <p className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
-                        {env.stt.install_hint}
-                      </p>
-                    </div>
-                  )}
-                </dd>
-              </div>
-
-              <div>
-                <dt className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                  Local library directory
-                </dt>
-                <dd className="mt-1 flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono-readout break-all text-xs">{env.data_dir}</span>
-                  <button
-                    type="button"
-                    onClick={() => onOpenDataDir(env.data_dir)}
-                    className="control-surface min-h-[34px] px-3 text-xs font-medium"
-                  >
-                    Open Folder
-                  </button>
-                </dd>
-              </div>
-            </dl>
-
-            <form
-              onSubmit={handleSave}
-              className="space-y-3 border-t pt-4"
+            {/* Header */}
+            <div
+              className="flex items-center justify-between gap-3 border-b px-5 py-3.5"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-              <h3 className="text-sm font-semibold">Performance Profile</h3>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="perf-profile" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                    Profile tier
-                  </label>
-                  <select
-                    id="perf-profile"
-                    value={draft.profile}
-                    onChange={(e) => setDraft((prev) => ({ ...prev, profile: e.target.value }))}
-                    className="field-input min-h-[38px] w-full px-2.5 text-sm"
-                  >
-                    <option value="auto">Auto ({env.hardware.recommended_tier})</option>
-                    <option value="eco">Low-End / Eco (24 fps, 720p cap)</option>
-                    <option value="balanced">Balanced (30 fps)</option>
-                    <option value="studio">High-End / Studio (up to 60 fps)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label htmlFor="perf-encoder" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                    Video encoder
-                  </label>
-                  <select
-                    id="perf-encoder"
-                    value={draft.video_encoder}
-                    onChange={(e) => setDraft((prev) => ({ ...prev, video_encoder: e.target.value }))}
-                    className="field-input min-h-[38px] w-full px-2.5 text-sm"
-                  >
-                    <option value="auto">Auto ({env.hardware.preferred_encoder})</option>
-                    {env.hardware.available_encoders.map((enc) => (
-                      <option key={enc} value={enc}>
-                        {enc}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label htmlFor="perf-whisper-model" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                    Whisper model
-                  </label>
-                  <select
-                    id="perf-whisper-model"
-                    value={draft.whisper_model}
-                    onChange={(e) => setDraft((prev) => ({ ...prev, whisper_model: e.target.value }))}
-                    className="field-input min-h-[38px] w-full px-2.5 text-sm"
-                  >
-                    <option value="auto">Auto</option>
-                    <option value="tiny">tiny (fastest)</option>
-                    <option value="base">base (low-end friendly)</option>
-                    <option value="small">small (balanced accuracy)</option>
-                    <option value="medium">medium (high-end accuracy)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label htmlFor="perf-whisper-device" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                    Whisper device
-                  </label>
-                  <select
-                    id="perf-whisper-device"
-                    value={draft.whisper_device}
-                    onChange={(e) => setDraft((prev) => ({ ...prev, whisper_device: e.target.value }))}
-                    className="field-input min-h-[38px] w-full px-2.5 text-sm"
-                  >
-                    <option value="auto">Auto (CPU safe default)</option>
-                    <option value="cpu">CPU (int8)</option>
-                    <option value="cuda">CUDA (requires cuBLAS 12)</option>
-                  </select>
-                </div>
-              </div>
-
-              <label className="flex min-h-[34px] items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={draft.reduced_effects}
-                  onChange={(e) =>
-                    setDraft((prev) => ({ ...prev, reduced_effects: e.target.checked }))
-                  }
-                  className="h-4 w-4"
-                />
-                <span>Reduce UI animations and visual effects</span>
-              </label>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="submit"
-                  disabled={savingSettings}
-                  className="btn-accent min-h-[38px] px-4 text-sm"
-                >
-                  {savingSettings ? "Saving..." : "Save Performance Settings"}
-                </button>
-                {saveMessage && (
-                  <span
-                    role={saveMessage.kind === "err" ? "alert" : "status"}
-                    className="text-xs font-medium"
-                    style={{
-                      color: saveMessage.kind === "err" ? "var(--danger)" : "var(--success)",
-                    }}
-                  >
-                    {saveMessage.text}
-                  </span>
+              <div className="min-w-0">
+                <h2 id="env-dialog-title" className="text-base font-semibold">
+                  {t("settings.title")}
+                </h2>
+                {env && (
+                  <p className="mt-0.5 text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                    {env.hardware.logical_cores} core · {env.hardware.total_ram_gb.toFixed(1)} GB RAM ·{" "}
+                    <span style={{ color: cudaReady ? "var(--success)" : "#f59e0b" }}>
+                      {cudaReady ? t("header.gpuReady") : t("header.cpuMode")}
+                    </span>
+                  </p>
                 )}
               </div>
-            </form>
-          </>
-        )}
-      </div>
-    </dialog>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  disabled={!inTauri || loading}
+                  className="control-surface flex min-h-[32px] items-center gap-1 px-2.5 text-xs font-medium"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
+                  {t("settings.refresh")}
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label={t("settings.close")}
+                  className="control-surface flex h-8 w-8 items-center justify-center"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            {/* Tabs */}
+            <div
+              className="flex gap-1.5 border-b px-5 py-2"
+              style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}
+            >
+              <button
+                type="button"
+                onClick={() => setTab("general")}
+                className={`flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium ${
+                  tab === "general" ? "btn-accent" : "control-surface"
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                {t("settings.tabGeneral")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("system")}
+                className={`flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium ${
+                  tab === "system" ? "btn-accent" : "control-surface"
+                }`}
+              >
+                <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
+                {t("settings.tabSystem")}
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto px-5 py-4 text-sm">
+              {!inTauri && (
+                <p style={{ color: "var(--text-secondary)" }}>
+                  Pengaturan backend tersedia saat dijalankan melalui{" "}
+                  <span className="font-mono-readout">npm run tauri dev</span>.
+                </p>
+              )}
+
+              {inTauri && loading && (
+                <p style={{ color: "var(--text-secondary)" }}>Mendeteksi perangkat & model lokal...</p>
+              )}
+
+              {inTauri && !loading && error && (
+                <div className="rounded-[7px] border p-3" style={{ borderColor: "var(--danger)" }}>
+                  <p className="text-xs font-medium" style={{ color: "var(--danger)" }}>
+                    {error}
+                  </p>
+                </div>
+              )}
+
+              {inTauri && !loading && !error && env && tab === "general" && (
+                <form onSubmit={handleSave} className="space-y-4">
+                  <div>
+                    <label htmlFor="perf-profile" className="mb-1 block text-xs font-semibold">
+                      {t("settings.profileTier")}
+                    </label>
+                    <p className="mb-1.5 text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                      {t("settings.profileHint")}
+                    </p>
+                    <select
+                      id="perf-profile"
+                      value={draft.profile}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, profile: e.target.value }))}
+                      className="field-input min-h-[38px] w-full px-3 text-xs"
+                    >
+                      <option value="auto">
+                        {t("settings.profileAuto")} ({env.hardware.recommended_tier})
+                      </option>
+                      <option value="eco">{t("settings.profileEco")}</option>
+                      <option value="balanced">{t("settings.profileBalanced")}</option>
+                      <option value="studio">{t("settings.profileStudio")}</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="perf-whisper-model" className="mb-1 block text-xs font-semibold">
+                      {t("settings.whisperModel")}
+                    </label>
+                    <p className="mb-1.5 text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                      {t("settings.whisperModelHint")}
+                    </p>
+                    <select
+                      id="perf-whisper-model"
+                      value={draft.whisper_model}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, whisper_model: e.target.value }))
+                      }
+                      className="field-input min-h-[38px] w-full px-3 text-xs"
+                    >
+                      {WHISPER_MODEL_OPTIONS.map((m) => {
+                        const isCached = cachedModels.includes(m.id);
+                        return (
+                          <option key={m.id} value={m.id}>
+                            {m.label} — {m.desc}
+                            {isCached ? ` [${t("settings.downloaded")}]` : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="perf-whisper-device" className="mb-1 block text-xs font-semibold">
+                        {t("settings.whisperDevice")}
+                      </label>
+                      <select
+                        id="perf-whisper-device"
+                        value={draft.whisper_device}
+                        onChange={(e) =>
+                          setDraft((prev) => ({ ...prev, whisper_device: e.target.value }))
+                        }
+                        className="field-input min-h-[38px] w-full px-3 text-xs"
+                      >
+                        <option value="auto">{t("settings.deviceAuto")}</option>
+                        <option value="cpu">{t("settings.deviceCpu")}</option>
+                        <option value="cuda">{t("settings.deviceCuda")}</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="perf-encoder" className="mb-1 block text-xs font-semibold">
+                        {t("settings.encoder")}
+                      </label>
+                      <select
+                        id="perf-encoder"
+                        value={draft.video_encoder}
+                        onChange={(e) =>
+                          setDraft((prev) => ({ ...prev, video_encoder: e.target.value }))
+                        }
+                        className="field-input min-h-[38px] w-full px-3 text-xs"
+                      >
+                        <option value="auto">
+                          {t("settings.encoderAuto")} ({friendlyEncoderName(env.hardware.preferred_encoder)})
+                        </option>
+                        {env.hardware.available_encoders.map((enc) => (
+                          <option key={enc} value={enc}>
+                            {friendlyEncoderName(enc)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <label className="flex min-h-[34px] items-center gap-2 rounded-[7px] border px-3 py-2 text-xs" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}>
+                    <input
+                      type="checkbox"
+                      checked={draft.reduced_effects}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, reduced_effects: e.target.checked }))
+                      }
+                      className="h-4 w-4"
+                    />
+                    <span>{t("settings.reducedEffects")}</span>
+                  </label>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
+                    {saveMessage ? (
+                      <span
+                        role={saveMessage.kind === "err" ? "alert" : "status"}
+                        className="text-xs font-medium"
+                        style={{
+                          color: saveMessage.kind === "err" ? "var(--danger)" : "var(--success)",
+                        }}
+                      >
+                        {saveMessage.text}
+                      </span>
+                    ) : (
+                      <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                        Aktif: {env.effective.tier} · {env.effective.whisper_model} ({env.effective.whisper_device})
+                      </span>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={savingSettings}
+                      className="btn-accent min-h-[36px] px-4 text-xs font-semibold"
+                    >
+                      {savingSettings ? t("settings.saving") : t("settings.save")}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {inTauri && !loading && !error && env && tab === "system" && (
+                <dl className="space-y-3 text-xs">
+                  <div className="rounded-[8px] border p-3" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}>
+                    <dt className="font-semibold" style={{ color: "var(--text-secondary)" }}>
+                      {t("settings.hwDetected")}
+                    </dt>
+                    <dd className="font-mono-readout mt-1">
+                      {env.hardware.logical_cores} logical cores · {env.hardware.total_ram_gb.toFixed(1)} GB RAM · recommended: {env.hardware.recommended_tier}
+                    </dd>
+                    <dd className="font-mono-readout mt-0.5" style={{ color: "var(--text-secondary)" }}>
+                      Encoders: {env.hardware.available_encoders.join(", ")}
+                    </dd>
+                    <dd className="font-mono-readout mt-0.5" style={{ color: "var(--text-secondary)" }}>
+                      Cached models: {cachedModels.length > 0 ? cachedModels.join(", ") : "none"}
+                    </dd>
+                  </div>
+
+                  <div className="rounded-[8px] border p-3" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}>
+                    <dt className="font-semibold" style={{ color: "var(--text-secondary)" }}>
+                      {t("settings.activeProfile")}
+                    </dt>
+                    <dd className="font-mono-readout mt-1">
+                      {env.effective.tier} · {env.effective.encoder} · {env.effective.record_fps} fps
+                      {env.effective.record_scale_height ? ` (max ${env.effective.record_scale_height}p)` : ""}
+                      {" · "}Whisper {env.effective.whisper_model} ({env.effective.whisper_device}, beam {env.effective.whisper_beam_size})
+                    </dd>
+                  </div>
+
+                  <div className="rounded-[8px] border p-3" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}>
+                    <dt className="font-semibold" style={{ color: "var(--text-secondary)" }}>
+                      {t("settings.ffmpeg")}
+                    </dt>
+                    <dd className="mt-1">
+                      {env.ffmpeg.available ? (
+                        <span style={{ color: "var(--success)" }}>
+                          Ready ({env.ffmpeg.ffprobe_available ? "ffprobe ready" : "ffprobe missing"})
+                        </span>
+                      ) : (
+                        <span style={{ color: "var(--danger)" }}>Not found in PATH</span>
+                      )}
+                      {env.ffmpeg.version && (
+                        <p className="font-mono-readout mt-0.5 truncate text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                          {env.ffmpeg.version}
+                        </p>
+                      )}
+                    </dd>
+                  </div>
+
+                  <div className="rounded-[8px] border p-3" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}>
+                    <dt className="font-semibold" style={{ color: "var(--text-secondary)" }}>
+                      {t("settings.audioDevices")}
+                    </dt>
+                    <dd className="mt-1">
+                      {env.audio_devices.length > 0 ? (
+                        <ul className="space-y-0.5">
+                          {env.audio_devices.map((dev) => (
+                            <li key={dev} className="font-mono-readout">
+                              {dev}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <span style={{ color: "var(--text-secondary)" }}>Tidak ada mikrofon terdeteksi.</span>
+                      )}
+                    </dd>
+                  </div>
+
+                  <div className="rounded-[8px] border p-3" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}>
+                    <dt className="font-semibold" style={{ color: "var(--text-secondary)" }}>
+                      {t("settings.sttEngine")}
+                    </dt>
+                    <dd className="mt-1">
+                      {env.stt.available ? (
+                        <span style={{ color: "var(--success)" }}>Ready ({env.stt.engine_name})</span>
+                      ) : (
+                        <span style={{ color: "var(--text-secondary)" }}>{env.stt.install_hint}</span>
+                      )}
+                    </dd>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border p-3" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}>
+                    <div className="min-w-0 flex-1">
+                      <dt className="font-semibold" style={{ color: "var(--text-secondary)" }}>
+                        {t("settings.dataDir")}
+                      </dt>
+                      <dd className="font-mono-readout mt-0.5 break-all">{env.data_dir}</dd>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenDataDir(env.data_dir)}
+                      className="control-surface flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                      {t("settings.openFolder")}
+                    </button>
+                  </div>
+                </dl>
+              )}
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

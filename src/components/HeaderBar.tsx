@@ -1,15 +1,20 @@
 import {
-  Cpu,
   FolderUp,
+  HelpCircle,
   Menu,
   Moon,
+  Search,
+  Settings,
   Square,
   Sun,
   Video,
 } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { setAppLanguage } from "../i18n";
 import { formatDuration } from "../lib/format";
 import type { EffectiveRuntimeConfig } from "../types/clip";
 import { BrandMark } from "./BrandMark";
+import { UiTooltip } from "./UiTooltip";
 
 interface HeaderBarProps {
   theme: "dark" | "light";
@@ -25,6 +30,8 @@ interface HeaderBarProps {
   onStopRecording: () => void;
   onImportVideo: () => void;
   onOpenEnvironment: () => void;
+  onOpenCommand: () => void;
+  onStartTour: () => void;
 }
 
 export function HeaderBar({
@@ -41,30 +48,42 @@ export function HeaderBar({
   onStopRecording,
   onImportVideo,
   onOpenEnvironment,
+  onOpenCommand,
+  onStartTour,
 }: HeaderBarProps) {
+  const { t, i18n } = useTranslation();
+  const isId = i18n.language.startsWith("id");
+  const isGpu = effectiveConfig?.whisper_device === "cuda" || (effectiveConfig && effectiveConfig.encoder !== "libx264");
+
+  const settingsTooltipText = effectiveConfig
+    ? `${t("header.settingsTooltip")} · ${effectiveConfig.tier.toUpperCase()} (${
+        isGpu ? t("header.gpuReady") : t("header.cpuMode")
+      })`
+    : t("header.settingsTooltip");
+
   return (
     <header
-      className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-2.5"
+      className="flex flex-wrap items-center justify-between gap-2.5 border-b px-4 py-2.5"
       style={{
         backgroundColor: "var(--bg-surface)",
         borderColor: "var(--border-subtle)",
       }}
     >
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2.5">
         <button
           type="button"
           onClick={onToggleSidebar}
           aria-expanded={sidebarOpen}
           aria-controls="clip-library-rail"
-          className="control-surface flex min-h-[40px] items-center gap-1.5 px-3 text-sm font-medium lg:hidden"
+          className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-sm font-medium lg:hidden"
         >
           <Menu className="h-4 w-4" aria-hidden="true" />
-          Clips
+          {t("header.clips")}
         </button>
 
         <div className="flex items-center gap-2.5">
           <BrandMark />
-          <h1 className="text-base font-semibold tracking-tight">ClipContext</h1>
+          <h1 className="text-base font-semibold tracking-tight">{t("app.title")}</h1>
         </div>
 
         {recording && (
@@ -82,22 +101,22 @@ export function HeaderBar({
               style={{ backgroundColor: "var(--accent)" }}
               aria-hidden="true"
             />
-            <span>Recording</span>
+            <span>{t("header.recording")}</span>
             <span className="font-mono-readout">{formatDuration(elapsedMs)}</span>
           </div>
         )}
       </div>
 
-      <nav aria-label="Primary actions" className="flex flex-wrap items-center gap-2">
+      <nav aria-label="Primary actions" className="flex flex-wrap items-center gap-1.5">
         {recording ? (
           <button
             type="button"
             onClick={onStopRecording}
             disabled={busyAction}
-            className="btn-accent flex min-h-[38px] items-center gap-1.5 px-4 text-sm"
+            className="btn-accent flex min-h-[36px] items-center gap-1.5 px-3.5 text-xs font-semibold"
           >
             <Square className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-            {busyAction ? "Saving..." : "Stop Recording"}
+            {busyAction ? t("header.saving") : t("header.stopRecord")}
           </button>
         ) : (
           <button
@@ -105,10 +124,10 @@ export function HeaderBar({
             onClick={onOpenRecorderPanel}
             disabled={busyAction}
             aria-expanded={recorderPanelOpen}
-            className="btn-accent flex min-h-[38px] items-center gap-1.5 px-4 text-sm"
+            className="btn-accent flex min-h-[36px] items-center gap-1.5 px-3.5 text-xs font-semibold"
           >
-            <Video className="h-4 w-4" aria-hidden="true" />
-            Record Screen
+            <Video className="h-3.5 w-3.5" aria-hidden="true" />
+            {t("header.record")}
           </button>
         )}
 
@@ -116,40 +135,81 @@ export function HeaderBar({
           type="button"
           onClick={onImportVideo}
           disabled={busyAction || recording}
-          className="control-surface flex min-h-[38px] items-center gap-1.5 px-3.5 text-sm font-medium"
+          className="control-surface flex min-h-[36px] items-center gap-1.5 px-3 text-xs font-medium"
         >
-          <FolderUp className="h-4 w-4" aria-hidden="true" />
-          Import
+          <FolderUp className="h-3.5 w-3.5" aria-hidden="true" />
+          {t("header.import")}
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenEnvironment}
-          className="control-surface flex min-h-[38px] items-center gap-1.5 px-3.5 text-xs font-medium"
-        >
-          <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
-          {effectiveConfig ? (
-            <span className="font-mono-readout">
-              {effectiveConfig.tier} · {effectiveConfig.encoder}
+        <UiTooltip label={t("header.commandTooltip")} shortcut="Ctrl+K">
+          <button
+            type="button"
+            onClick={onOpenCommand}
+            aria-label={t("header.commandTooltip")}
+            className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
+          >
+            <Search className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="font-mono-readout hidden text-[10px] sm:inline" style={{ color: "var(--text-secondary)" }}>
+              Ctrl+K
             </span>
-          ) : (
-            <span>Environment</span>
-          )}
-        </button>
+          </button>
+        </UiTooltip>
 
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          aria-pressed={theme === "light"}
-          aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
-          className="control-surface flex h-[38px] w-[38px] items-center justify-center"
-        >
-          {theme === "dark" ? (
-            <Sun className="h-4 w-4" aria-hidden="true" />
-          ) : (
-            <Moon className="h-4 w-4" aria-hidden="true" />
-          )}
-        </button>
+        <UiTooltip label={t("header.tourTooltip")}>
+          <button
+            type="button"
+            onClick={onStartTour}
+            className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
+          >
+            <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">{t("header.tour")}</span>
+          </button>
+        </UiTooltip>
+
+        <UiTooltip label={settingsTooltipText}>
+          <button
+            data-tour="settings"
+            type="button"
+            onClick={onOpenEnvironment}
+            className="control-surface flex min-h-[36px] items-center gap-1.5 px-3 text-xs font-medium"
+          >
+            <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{t("header.settings")}</span>
+            {effectiveConfig && (
+              <span
+                aria-hidden="true"
+                className="inline-block h-2 w-2 rounded-full"
+                style={{ backgroundColor: isGpu ? "var(--success)" : "#f59e0b" }}
+              />
+            )}
+          </button>
+        </UiTooltip>
+
+        <UiTooltip label={isId ? "Switch to English" : "Ganti ke Bahasa Indonesia"}>
+          <button
+            type="button"
+            onClick={() => setAppLanguage(isId ? "en" : "id")}
+            className="control-surface font-mono-readout flex min-h-[36px] items-center px-2.5 text-[11px] font-semibold"
+          >
+            {isId ? "ID" : "EN"}
+          </button>
+        </UiTooltip>
+
+        <UiTooltip label={theme === "dark" ? t("header.themeLight") : t("header.themeDark")}>
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-pressed={theme === "light"}
+            aria-label={theme === "dark" ? t("header.themeLight") : t("header.themeDark")}
+            className="control-surface flex h-[36px] w-[36px] items-center justify-center"
+          >
+            {theme === "dark" ? (
+              <Sun className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Moon className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        </UiTooltip>
       </nav>
     </header>
   );

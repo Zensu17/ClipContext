@@ -1,9 +1,11 @@
 import {
+  CheckCircle2,
   Copy,
   FileCode2,
   FileText,
   Film,
   FolderOpen,
+  HelpCircle,
   Keyboard,
   Scissors,
   Sparkles,
@@ -14,6 +16,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { formatDuration, formatFileSize } from "../lib/format";
 import { getClipWaveform, resolveAssetUrl } from "../lib/tauri";
@@ -69,9 +72,12 @@ interface ClipWorkspaceProps {
   onStartRecord: () => void;
   onImportVideo: () => void;
   onOpenShortcuts: () => void;
+  onStartTour: () => void;
+  activeTab: StudioTab;
+  onTabChange: (tab: StudioTab) => void;
 }
 
-type StudioTab = "captions" | "edit" | "export" | "notes";
+export type StudioTab = "captions" | "edit" | "export" | "notes";
 
 export function ClipWorkspace({
   clip,
@@ -97,9 +103,12 @@ export function ClipWorkspace({
   onStartRecord,
   onImportVideo,
   onOpenShortcuts,
+  onStartTour,
+  activeTab,
+  onTabChange,
 }: ClipWorkspaceProps) {
+  const { t } = useTranslation();
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [activeTab, setActiveTab] = useState<StudioTab>("captions");
   const [replayNonce, setReplayNonce] = useState(0);
 
   const [title, setTitle] = useState("");
@@ -221,10 +230,9 @@ export function ClipWorkspace({
       <main className="flex flex-1 items-center justify-center p-6 lg:p-10">
         <div className="w-full max-w-2xl space-y-6">
           <div className="space-y-2 text-center">
-            <h2 className="text-2xl font-semibold tracking-tight">Welcome to ClipContext</h2>
+            <h2 className="text-2xl font-semibold tracking-tight">{t("onboarding.title")}</h2>
             <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-              Record or drop a video to generate animated captions, trim silences, polish audio,
-              and share structured context with AI coding agents.
+              {t("onboarding.subtitle")}
             </p>
           </div>
 
@@ -232,31 +240,28 @@ export function ClipWorkspace({
             <div className="studio-card space-y-2 p-4">
               <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--accent)" }}>
                 <Video className="h-4 w-4" aria-hidden="true" />
-                Step 1 · Capture
+                {t("onboarding.step1Title")}
               </div>
               <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                Record your screen or drag &amp; drop any MP4, MKV, MOV, or WebM file anywhere on
-                this window.
+                {t("onboarding.step1Desc")}
               </p>
             </div>
             <div className="studio-card space-y-2 p-4">
               <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--accent)" }}>
                 <Sparkles className="h-4 w-4" aria-hidden="true" />
-                Step 2 · Style Captions
+                {t("onboarding.step2Title")}
               </div>
               <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                Transcribe locally with Whisper, pick from 10 presets &amp; 7 animations, or polish
-                text with AI JSON.
+                {t("onboarding.step2Desc")}
               </p>
             </div>
             <div className="studio-card space-y-2 p-4">
               <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--accent)" }}>
                 <Scissors className="h-4 w-4" aria-hidden="true" />
-                Step 3 · Edit &amp; Share
+                {t("onboarding.step3Title")}
               </div>
               <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                Auto-cut silence, switch to 9:16/1:1, add privacy blur, export MP4, or copy context
-                for AI agents.
+                {t("onboarding.step3Desc")}
               </p>
             </div>
           </div>
@@ -268,7 +273,7 @@ export function ClipWorkspace({
               className="btn-accent flex min-h-[40px] items-center gap-2 px-4 text-xs font-semibold"
             >
               <Video className="h-4 w-4" aria-hidden="true" />
-              Record Screen
+              {t("header.record")}
             </button>
             <button
               type="button"
@@ -276,7 +281,15 @@ export function ClipWorkspace({
               className="control-surface flex min-h-[40px] items-center gap-2 px-4 text-xs font-semibold"
             >
               <Upload className="h-4 w-4" aria-hidden="true" />
-              Import Video File
+              {t("header.import")} Video
+            </button>
+            <button
+              type="button"
+              onClick={onStartTour}
+              className="control-surface flex min-h-[40px] items-center gap-2 px-3.5 text-xs font-medium"
+            >
+              <HelpCircle className="h-4 w-4" aria-hidden="true" />
+              {t("onboarding.startTour")}
             </button>
             <button
               type="button"
@@ -284,7 +297,7 @@ export function ClipWorkspace({
               className="control-surface flex min-h-[40px] items-center gap-2 px-3.5 text-xs font-medium"
             >
               <Keyboard className="h-4 w-4" aria-hidden="true" />
-              Shortcuts (?)
+              {t("onboarding.shortcuts")}
             </button>
           </div>
         </div>
@@ -318,11 +331,13 @@ export function ClipWorkspace({
   };
 
   const tabs: Array<{ id: StudioTab; label: string; icon: React.ReactNode }> = [
-    { id: "captions", label: "Captions & Style", icon: <Subtitles className="h-3.5 w-3.5" aria-hidden="true" /> },
-    { id: "edit", label: "Edit Video", icon: <Scissors className="h-3.5 w-3.5" aria-hidden="true" /> },
-    { id: "export", label: "Export Video & Subtitle", icon: <Film className="h-3.5 w-3.5" aria-hidden="true" /> },
-    { id: "notes", label: "Notes & AI Context", icon: <FileText className="h-3.5 w-3.5" aria-hidden="true" /> },
+    { id: "captions", label: t("tabs.captions"), icon: <Subtitles className="h-3.5 w-3.5" aria-hidden="true" /> },
+    { id: "edit", label: t("tabs.edit"), icon: <Scissors className="h-3.5 w-3.5" aria-hidden="true" /> },
+    { id: "export", label: t("tabs.export"), icon: <Film className="h-3.5 w-3.5" aria-hidden="true" /> },
+    { id: "notes", label: t("tabs.notes"), icon: <FileText className="h-3.5 w-3.5" aria-hidden="true" /> },
   ];
+
+  const hasTranscript = clip.transcript_segments.length > 0;
 
   const seekToMs = (ms: number) => {
     useEditorStore.getState().setPlayheadMs(ms);
@@ -452,6 +467,57 @@ export function ClipWorkspace({
         />
 
         <div
+          className="flex flex-wrap items-center gap-1.5 text-[11px]"
+          aria-label="Workflow steps"
+        >
+          <span
+            className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium"
+            style={{ borderColor: "var(--success)", color: "var(--success)" }}
+          >
+            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+            {t("stepper.video")}
+          </span>
+          <span style={{ color: "var(--text-secondary)" }}>→</span>
+          <button
+            type="button"
+            onClick={() => onTabChange("captions")}
+            className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium"
+            style={{
+              borderColor: hasTranscript ? "var(--success)" : activeTab === "captions" ? "var(--accent)" : "var(--border-subtle)",
+              color: hasTranscript ? "var(--success)" : activeTab === "captions" ? "var(--accent)" : "var(--text-secondary)",
+            }}
+          >
+            {hasTranscript && <CheckCircle2 className="h-3 w-3" aria-hidden="true" />}
+            {t("stepper.transcript")}
+          </button>
+          <span style={{ color: "var(--text-secondary)" }}>→</span>
+          <button
+            type="button"
+            onClick={() => onTabChange("edit")}
+            className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium"
+            style={{
+              borderColor: activeTab === "edit" ? "var(--accent)" : "var(--border-subtle)",
+              color: activeTab === "edit" ? "var(--accent)" : "var(--text-secondary)",
+            }}
+          >
+            {t("stepper.edit")}
+          </button>
+          <span style={{ color: "var(--text-secondary)" }}>→</span>
+          <button
+            type="button"
+            onClick={() => onTabChange("export")}
+            className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium"
+            style={{
+              borderColor: activeTab === "export" ? "var(--accent)" : "var(--border-subtle)",
+              color: activeTab === "export" ? "var(--accent)" : "var(--text-secondary)",
+            }}
+          >
+            {t("stepper.export")}
+          </button>
+        </div>
+
+        <div
+          data-tour="tabs"
           role="tablist"
           aria-label="Workspace sections"
           className="flex flex-wrap gap-1.5 border-b pb-2"
@@ -465,7 +531,7 @@ export function ClipWorkspace({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => onTabChange(tab.id)}
                 className={`flex min-h-[38px] items-center gap-1.5 px-3.5 text-xs font-medium ${
                   active ? "btn-accent" : "control-surface"
                 }`}
@@ -549,6 +615,11 @@ export function ClipWorkspace({
                 onCancelExport={onCancelExport}
                 onExportSubtitle={onExportSubtitle}
                 onOpenPath={onOpenPath}
+                onApplyQuickPreset={(nextEdits, nextStyle) => {
+                  commitEdits(nextEdits);
+                  onSubtitleStyleChange(nextStyle);
+                }}
+                onCopyAiContext={onCopyAiContext}
               />
             )}
 

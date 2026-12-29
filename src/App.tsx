@@ -1,14 +1,22 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Upload } from "lucide-react";
 import { MotionConfig } from "motion/react";
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Group, Panel, Separator } from "react-resizable-panels";
 import { Toaster, toast } from "sonner";
 import { ClipSidebar } from "./components/ClipSidebar";
-import { ClipWorkspace } from "./components/ClipWorkspace";
+import { ClipWorkspace, type StudioTab } from "./components/ClipWorkspace";
 import { EnvironmentDrawer } from "./components/EnvironmentDrawer";
 import { HeaderBar } from "./components/HeaderBar";
 import { RecorderPanel } from "./components/RecorderPanel";
 import { ShortcutSheet } from "./components/ShortcutSheet";
+import { RadixTooltip } from "./components/UiTooltip";
+import { setAppLanguage } from "./i18n";
+import { startClipContextTour } from "./lib/tour";
+import { useEditorStore } from "./store/useEditorStore";
+
+const CommandPalette = lazy(() => import("./components/CommandPalette"));
 import {
   autoSplitTranscript,
   cancelExport,
@@ -66,9 +74,12 @@ function readInitialSubtitleStyle(): SubtitleStyle {
 }
 
 export function App() {
+  const { t, i18n } = useTranslation();
   const inTauri = isTauriRuntime();
   const [theme, setTheme] = useState<"dark" | "light">(readInitialTheme);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(readInitialSubtitleStyle);
+  const [activeTab, setActiveTab] = useState<StudioTab>("captions");
+  const [commandOpen, setCommandOpen] = useState(false);
 
   const [clips, setClips] = useState<ClipSummary[]>([]);
   const [allClipsForTags, setAllClipsForTags] = useState<ClipSummary[]>([]);
@@ -135,9 +146,15 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandOpen((v) => !v);
+        return;
+      }
       if (e.key === "Escape") {
         setSidebarMobileOpen(false);
         setShortcutsOpen(false);
+        setCommandOpen(false);
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -525,7 +542,67 @@ export function App() {
     }
   };
 
+  const handleStartTour = () => {
+    void startClipContextTour(i18n.language.startsWith("id"), Boolean(selectedClip));
+  };
+
+  const sidebarNode = (
+    <ClipSidebar
+      clips={clips}
+      allClipsForTags={allClipsForTags}
+      selectedId={selectedId}
+      searchQuery={searchQuery}
+      activeTag={activeTag}
+      loading={listLoading}
+      error={listError}
+      openMobile={sidebarMobileOpen}
+      onSearchChange={setSearchQuery}
+      onTagSelect={setActiveTag}
+      onSelectClip={setSelectedId}
+      onRetry={() => void refreshClips(searchQuery, activeTag)}
+      onClearFilters={() => {
+        setSearchQuery("");
+        setActiveTag(null);
+      }}
+      onStartRecord={() => setRecorderOpen(true)}
+      onImportVideo={handleImportVideo}
+      onCloseMobile={() => setSidebarMobileOpen(false)}
+    />
+  );
+
+  const workspaceNode = (
+    <ClipWorkspace
+      clip={selectedClip}
+      loading={clipLoading}
+      sttStatus={env?.stt ?? null}
+      effectiveConfig={env?.effective ?? null}
+      subtitleStyle={subtitleStyle}
+      busy={busyAction}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      onSubtitleStyleChange={setSubtitleStyle}
+      onSaveMeta={handleSaveMeta}
+      onSaveEdits={handleSaveEdits}
+      onDetectSilence={handleDetectSilence}
+      onSaveTranscript={handleSaveTranscript}
+      onAutoSplit={handleAutoSplit}
+      onImportSrt={handleImportSrt}
+      onTranscribeLocal={handleTranscribeLocal}
+      onExportVideo={handleExportVideo}
+      onCancelExport={handleCancelExport}
+      onExportSubtitle={handleExportSubtitle}
+      onCopyAiContext={handleCopyAiContext}
+      onOpenPath={handleOpenPath}
+      onDeleteClip={handleDeleteClip}
+      onStartRecord={() => setRecorderOpen(true)}
+      onImportVideo={() => void handleImportVideo()}
+      onOpenShortcuts={() => setShortcutsOpen(true)}
+      onStartTour={handleStartTour}
+    />
+  );
+
   return (
+    <RadixTooltip.Provider delayDuration={300}>
     <MotionConfig reducedMotion={env?.effective.reduced_effects ? "always" : "user"}>
       <div className="app-shell">
         <HeaderBar
@@ -542,6 +619,8 @@ export function App() {
           onStopRecording={handleStopRecording}
           onImportVideo={handleImportVideo}
           onOpenEnvironment={() => setEnvOpen(true)}
+          onOpenCommand={() => setCommandOpen(true)}
+          onStartTour={handleStartTour}
         />
 
         {!inTauri && (
@@ -554,8 +633,7 @@ export function App() {
               color: "var(--text-secondary)",
             }}
           >
-            Browser preview mode: native recording, SQLite search, and FFmpeg exports require
-            running <span className="font-mono-readout">npm run tauri dev</span>.
+            {t("app.browserNotice")}
           </div>
         )}
 
@@ -574,7 +652,7 @@ export function App() {
               onClick={() => setGlobalError(null)}
               className="control-surface min-h-[28px] px-2.5 text-xs"
             >
-              Dismiss
+              {t("app.dismiss")}
             </button>
           </div>
         )}
@@ -587,54 +665,26 @@ export function App() {
           onCancel={() => setRecorderOpen(false)}
         />
 
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-          <ClipSidebar
-            clips={clips}
-            allClipsForTags={allClipsForTags}
-            selectedId={selectedId}
-            searchQuery={searchQuery}
-            activeTag={activeTag}
-            loading={listLoading}
-            error={listError}
-            openMobile={sidebarMobileOpen}
-            onSearchChange={setSearchQuery}
-            onTagSelect={setActiveTag}
-            onSelectClip={setSelectedId}
-            onRetry={() => void refreshClips(searchQuery, activeTag)}
-            onClearFilters={() => {
-              setSearchQuery("");
-              setActiveTag(null);
-            }}
-            onStartRecord={() => setRecorderOpen(true)}
-            onImportVideo={handleImportVideo}
-            onCloseMobile={() => setSidebarMobileOpen(false)}
-          />
+        {/* Desktop resizable split layout */}
+        <div className="hidden min-h-0 flex-1 lg:flex">
+          <Group orientation="horizontal" className="h-full w-full">
+            <Panel defaultSize="24%" minSize="18%" maxSize="36%">
+              {sidebarNode}
+            </Panel>
+            <Separator
+              className="w-1.5 cursor-col-resize transition-colors hover:bg-[var(--accent)]"
+              style={{ backgroundColor: "transparent" }}
+            />
+            <Panel minSize="55%">
+              <div className="flex h-full min-h-0 flex-col">{workspaceNode}</div>
+            </Panel>
+          </Group>
+        </div>
 
-          <ClipWorkspace
-            clip={selectedClip}
-            loading={clipLoading}
-            sttStatus={env?.stt ?? null}
-            effectiveConfig={env?.effective ?? null}
-            subtitleStyle={subtitleStyle}
-            busy={busyAction}
-            onSubtitleStyleChange={setSubtitleStyle}
-            onSaveMeta={handleSaveMeta}
-            onSaveEdits={handleSaveEdits}
-            onDetectSilence={handleDetectSilence}
-            onSaveTranscript={handleSaveTranscript}
-            onAutoSplit={handleAutoSplit}
-            onImportSrt={handleImportSrt}
-            onTranscribeLocal={handleTranscribeLocal}
-            onExportVideo={handleExportVideo}
-            onCancelExport={handleCancelExport}
-            onExportSubtitle={handleExportSubtitle}
-            onCopyAiContext={handleCopyAiContext}
-            onOpenPath={handleOpenPath}
-            onDeleteClip={handleDeleteClip}
-            onStartRecord={() => setRecorderOpen(true)}
-            onImportVideo={() => void handleImportVideo()}
-            onOpenShortcuts={() => setShortcutsOpen(true)}
-          />
+        {/* Mobile/tablet stacked layout */}
+        <div className="flex min-h-0 flex-1 flex-col lg:hidden">
+          {sidebarNode}
+          {workspaceNode}
         </div>
 
         <EnvironmentDrawer
@@ -651,6 +701,35 @@ export function App() {
         />
 
         <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+        {commandOpen && (
+          <Suspense fallback={null}>
+            <CommandPalette
+              open={commandOpen}
+              onOpenChange={setCommandOpen}
+              actions={{
+                hasClip: Boolean(selectedClip),
+                onRecord: () => setRecorderOpen(true),
+                onImport: () => void handleImportVideo(),
+                onStartTour: handleStartTour,
+                onOpenSettings: () => setEnvOpen(true),
+                onOpenShortcuts: () => setShortcutsOpen(true),
+                onToggleTheme: () => setTheme((prev) => (prev === "dark" ? "light" : "dark")),
+                onToggleLang: () =>
+                  setAppLanguage(i18n.language.startsWith("id") ? "en" : "id"),
+                onCopyAiContext: () => {
+                  if (selectedClip) void handleCopyAiContext(selectedClip.id);
+                },
+                onSwitchTab: setActiveTab,
+                onSetAspect: (ratio) => {
+                  const st = useEditorStore.getState();
+                  st.commitEdits({ ...st.edits, aspect_ratio: ratio });
+                  toast.success(`Aspect ratio: ${ratio}`);
+                },
+              }}
+            />
+          </Suspense>
+        )}
 
         {draggingFile && (
           <div
@@ -677,5 +756,6 @@ export function App() {
         <Toaster theme={theme} position="bottom-right" richColors closeButton />
       </div>
     </MotionConfig>
+    </RadixTooltip.Provider>
   );
 }

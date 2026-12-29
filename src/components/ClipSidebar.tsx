@@ -46,10 +46,11 @@ export function ClipSidebar({
   return (
     <aside
       id="clip-library-rail"
+      data-tour="sidebar"
       aria-label="Clip library"
       className={`${
         openMobile ? "flex" : "hidden"
-      } lg:flex w-full shrink-0 flex-col border-b lg:w-[300px] lg:border-b-0 lg:border-r`}
+      } lg:flex h-full w-full shrink-0 flex-col border-b lg:border-b-0 lg:border-r`}
       style={{
         backgroundColor: "var(--bg-surface)",
         borderColor: "var(--border-subtle)",

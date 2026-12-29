@@ -1,9 +1,10 @@
 import { listen } from "@tauri-apps/api/event";
-import { Download, FileText, Film, FolderOpen, XCircle } from "lucide-react";
+import { Copy, Download, FileText, Film, FolderOpen, Smartphone, Sparkles, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { formatDuration } from "../lib/format";
-import { getPresetMeta, SUBTITLE_ANIMATIONS } from "../lib/subtitlePresets";
+import { applyPresetToStyle, getPresetMeta, SUBTITLE_ANIMATIONS } from "../lib/subtitlePresets";
 import { isTauriRuntime, pickSubtitleSavePath } from "../lib/tauri";
 import type {
   ClipEditPlan,
@@ -39,6 +40,8 @@ interface ExportPaneProps {
     destinationPath: string | null,
   ) => Promise<string>;
   onOpenPath: (path: string) => Promise<void>;
+  onApplyQuickPreset?: (edits: ClipEditPlan, style: SubtitleStyle) => void;
+  onCopyAiContext?: (id: string) => Promise<void>;
 }
 
 export function ExportPane({
@@ -54,7 +57,10 @@ export function ExportPane({
   onCancelExport,
   onExportSubtitle,
   onOpenPath,
+  onApplyQuickPreset,
+  onCopyAiContext,
 }: ExportPaneProps) {
+  const { t } = useTranslation();
   const hasTranscript = clip.transcript_segments.length > 0;
   const [burnSubtitles, setBurnSubtitles] = useState(hasTranscript);
   const [exportingVideo, setExportingVideo] = useState(false);
@@ -195,6 +201,86 @@ export function ExportPane({
 
   return (
     <div className="space-y-4">
+      <section aria-label={t("export.presetsTitle")} className="studio-card space-y-3 p-4">
+        <div className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
+          <h3 className="text-sm font-semibold">{t("export.presetsTitle")}</h3>
+        </div>
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <button
+            type="button"
+            onClick={() => {
+              const nextStyle = {
+                ...applyPresetToStyle(subtitleStyle, "hormozi_pop"),
+                animation: "word_highlight" as const,
+              };
+              const nextEdits: ClipEditPlan = {
+                ...edits,
+                aspect_ratio: "9:16",
+                crop_mode: "blur_bg",
+              };
+              onApplyQuickPreset?.(nextEdits, nextStyle);
+              if (hasTranscript) setBurnSubtitles(true);
+              toast.success("Preset TikTok / Reels (9:16) diterapkan!");
+            }}
+            className="control-surface flex flex-col items-start gap-1 rounded-[8px] p-3 text-left"
+          >
+            <span className="flex items-center gap-1.5 text-xs font-semibold">
+              <Smartphone className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
+              {t("export.tiktokTitle")}
+            </span>
+            <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+              {t("export.tiktokDesc")}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const nextStyle = {
+                ...applyPresetToStyle(subtitleStyle, "studio_box"),
+                animation: "fade" as const,
+              };
+              const nextEdits: ClipEditPlan = {
+                ...edits,
+                aspect_ratio: "16:9",
+                crop_mode: "blur_bg",
+              };
+              onApplyQuickPreset?.(nextEdits, nextStyle);
+              if (hasTranscript) setBurnSubtitles(true);
+              toast.success("Preset YouTube / Presentasi (16:9) diterapkan!");
+            }}
+            className="control-surface flex flex-col items-start gap-1 rounded-[8px] p-3 text-left"
+          >
+            <span className="flex items-center gap-1.5 text-xs font-semibold">
+              <Film className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
+              {t("export.youtubeTitle")}
+            </span>
+            <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+              {t("export.youtubeDesc")}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              void onCopyAiContext?.(clip.id)
+                .then(() => toast.success("Konteks AI (Markdown + Timestamp) disalin!"))
+                .catch((err) => toast.error(String(err)));
+            }}
+            className="control-surface flex flex-col items-start gap-1 rounded-[8px] p-3 text-left"
+          >
+            <span className="flex items-center gap-1.5 text-xs font-semibold">
+              <Copy className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
+              {t("export.aiTitle")}
+            </span>
+            <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+              {t("export.aiDesc")}
+            </span>
+          </button>
+        </div>
+      </section>
+
       <section aria-label="Export MP4 video" className="studio-card space-y-4 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
