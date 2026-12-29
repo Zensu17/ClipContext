@@ -16,8 +16,17 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
-use tauri::State;
-use transcribe::{detect_stt_engine, parse_srt, transcribe_clip, SttEngineStatus};
+use tauri::{AppHandle, Emitter, State};
+use transcribe::{detect_stt_engine, parse_srt, transcribe_clip_with_progress, SttEngineStatus};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TranscribeProgress {
+    pub clip_id: String,
+    pub stage: String,
+    pub current_ms: u64,
+    pub total_ms: u64,
+    pub segments_count: usize,
+}
 
 pub struct AppState {
     pub db: Database,
@@ -42,14 +51,19 @@ pub struct RecordingStatus {
 }
 
 #[tauri::command]
-fn get_environment_status(state: State<'_, AppState>) -> EnvironmentStatus {
-    EnvironmentStatus {
-        data_dir: state.paths.root.to_string_lossy().to_string(),
-        db_path: state.paths.db_path.to_string_lossy().to_string(),
+async fn get_environment_status(state: State<'_, AppState>) -> Result<EnvironmentStatus, String> {
+    let data_dir = state.paths.root.to_string_lossy().to_string();
+    let db_path = state.paths.db_path.to_string_lossy().to_string();
+
+    tauri::async_runtime::spawn_blocking(move || EnvironmentStatus {
+        data_dir,
+        db_path,
         ffmpeg: check_ffmpeg(),
         audio_devices: list_audio_devices(),
         stt: detect_stt_engine(),
-    }
+    })
+    .await
+    .map_err(|e| format!("Environment check task failed: {}", e))
 }
 
 #[tauri::command]
@@ -129,7 +143,7 @@ fn start_recording(
 }
 
 #[tauri::command]
-fn stop_recording(state: State<'_, AppState>) -> Result<ClipRecord, String> {
+async fn stop_recording(state: State<'_, AppState>) -> Result<ClipRecord, String> {
     let session = {
         let mut guard = state
             .active_recording
@@ -143,12 +157,27 @@ fn stop_recording(state: State<'_, AppState>) -> Result<ClipRecord, String> {
     let clip_id = session.clip_id.clone();
     let title = session.title.clone();
     let tags = session.tags.clone();
-    let output_path = finish_recording(session)?;
-    finalize_new_clip(&state, clip_id, title, tags, output_path)
+    let thumbs_dir = state.paths.thumbs_dir.clone();
+    let id_for_thumb = clip_id.clone();
+
+    let (output_path, probe, thumb_opt) = tauri::async_runtime::spawn_blocking(move || {
+        let output_path = finish_recording(session)?;
+        let probe = probe_media(&output_path)?;
+        let thumb_path = thumbs_dir.join(format!("{}.jpg", id_for_thumb));
+        let thumb_opt = match generate_thumbnail(&output_path, &thumb_path, probe.duration_ms) {
+            Ok(()) => Some(thumb_path.to_string_lossy().to_string()),
+            Err(_) => None,
+        };
+        Ok::<_, String>((output_path, probe, thumb_opt))
+    })
+    .await
+    .map_err(|e| format!("Stop recording task failed: {}", e))??;
+
+    insert_finalized_clip(&state, clip_id, title, tags, output_path, probe, thumb_opt)
 }
 
 #[tauri::command]
-fn import_video(
+async fn import_video(
     source_path: String,
     title: Option<String>,
     tags: Option<String>,
@@ -166,8 +195,6 @@ fn import_video(
         .to_lowercase();
     let clip_id = uuid::Uuid::new_v4().to_string();
     let dest = state.paths.clips_dir.join(format!("{}.{}", clip_id, ext));
-    std::fs::copy(&src, &dest)
-        .map_err(|e| format!("Failed to copy video into library: {}", e))?;
 
     let derived_title = title
         .map(|t| t.trim().to_string())
@@ -179,29 +206,43 @@ fn import_video(
                 .to_string()
         });
 
-    finalize_new_clip(
+    let thumbs_dir = state.paths.thumbs_dir.clone();
+    let id_for_thumb = clip_id.clone();
+
+    let (dest, probe, thumb_opt) = tauri::async_runtime::spawn_blocking(move || {
+        std::fs::copy(&src, &dest)
+            .map_err(|e| format!("Failed to copy video into library: {}", e))?;
+        let probe = probe_media(&dest)?;
+        let thumb_path = thumbs_dir.join(format!("{}.jpg", id_for_thumb));
+        let thumb_opt = match generate_thumbnail(&dest, &thumb_path, probe.duration_ms) {
+            Ok(()) => Some(thumb_path.to_string_lossy().to_string()),
+            Err(_) => None,
+        };
+        Ok::<_, String>((dest, probe, thumb_opt))
+    })
+    .await
+    .map_err(|e| format!("Import video task failed: {}", e))??;
+
+    insert_finalized_clip(
         &state,
         clip_id,
         derived_title,
         tags.unwrap_or_default().trim().to_string(),
         dest,
+        probe,
+        thumb_opt,
     )
 }
 
-fn finalize_new_clip(
+fn insert_finalized_clip(
     state: &State<'_, AppState>,
     clip_id: String,
     title: String,
     tags: String,
     video_path: PathBuf,
+    probe: ffmpeg::MediaProbe,
+    thumb_opt: Option<String>,
 ) -> Result<ClipRecord, String> {
-    let probe = probe_media(&video_path)?;
-    let thumb_path = state.paths.thumbs_dir.join(format!("{}.jpg", clip_id));
-    let thumb_opt = match generate_thumbnail(&video_path, &thumb_path, probe.duration_ms) {
-        Ok(()) => Some(thumb_path.to_string_lossy().to_string()),
-        Err(_) => None,
-    };
-
     let mut clip = state.db.insert_clip(NewClipInput {
         id: clip_id.clone(),
         title,
@@ -285,21 +326,42 @@ fn import_srt(
 }
 
 #[tauri::command]
-fn transcribe_clip_local(
+async fn transcribe_clip_local(
     id: String,
     language: String,
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<ClipRecord, String> {
     let clip = state
         .db
         .get_clip(&id)?
         .ok_or_else(|| format!("Clip not found: {}", id))?;
-    let video_path = Path::new(&clip.file_path);
+    let video_path = PathBuf::from(&clip.file_path);
     if !video_path.exists() {
         return Err(format!("Source video file missing: {}", clip.file_path));
     }
 
-    let segments = transcribe_clip(video_path, &language, &state.paths.exports_dir)?;
+    let temp_dir = state.paths.exports_dir.clone();
+    let total_ms = clip.duration_ms.max(0) as u64;
+    let clip_id_for_event = id.clone();
+
+    let segments = tauri::async_runtime::spawn_blocking(move || {
+        transcribe_clip_with_progress(&video_path, &language, &temp_dir, |stage, current_ms, count| {
+            let _ = app.emit(
+                "transcribe-progress",
+                TranscribeProgress {
+                    clip_id: clip_id_for_event.clone(),
+                    stage: stage.to_string(),
+                    current_ms,
+                    total_ms,
+                    segments_count: count,
+                },
+            );
+        })
+    })
+    .await
+    .map_err(|e| format!("Transcription task failed: {}", e))??;
+
     let mut updated = state.db.update_transcript(&id, &segments, "ready")?;
     let md_path = write_markdown_file(&updated, &state.paths.markdown_dir)?;
     let md_str = md_path.to_string_lossy().to_string();
@@ -309,7 +371,7 @@ fn transcribe_clip_local(
 }
 
 #[tauri::command]
-fn export_video_clip(
+async fn export_video_clip(
     id: String,
     start_sec: f64,
     end_sec: Option<f64>,
@@ -320,7 +382,7 @@ fn export_video_clip(
         .db
         .get_clip(&id)?
         .ok_or_else(|| format!("Clip not found: {}", id))?;
-    let input = Path::new(&clip.file_path);
+    let input = PathBuf::from(&clip.file_path);
     if !input.exists() {
         return Err(format!("Source video file missing: {}", clip.file_path));
     }
@@ -371,17 +433,22 @@ fn export_video_clip(
         None
     };
 
-    let result = export_clip(
-        input,
-        &output_path,
-        start_sec.max(0.0),
-        end_sec,
-        temp_srt.as_deref(),
-    );
-
-    if let Some(srt_file) = temp_srt {
-        let _ = std::fs::remove_file(srt_file);
-    }
+    let output_for_worker = output_path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let res = export_clip(
+            &input,
+            &output_for_worker,
+            start_sec.max(0.0),
+            end_sec,
+            temp_srt.as_deref(),
+        );
+        if let Some(srt_file) = temp_srt {
+            let _ = std::fs::remove_file(srt_file);
+        }
+        res
+    })
+    .await
+    .map_err(|e| format!("Export video task failed: {}", e))?;
 
     result?;
     Ok(output_path.to_string_lossy().to_string())

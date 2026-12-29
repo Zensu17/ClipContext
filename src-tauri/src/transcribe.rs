@@ -1,8 +1,9 @@
 use crate::db::TranscriptSegment;
 use crate::ffmpeg::extract_wav_for_stt;
 use serde::{Deserialize, Serialize};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -67,22 +68,33 @@ pub fn detect_stt_engine() -> SttEngineStatus {
     }
 }
 
-pub fn transcribe_clip(
+pub fn transcribe_clip_with_progress<F>(
     video_path: &Path,
     language: &str,
     temp_dir: &Path,
-) -> Result<Vec<TranscriptSegment>, String> {
+    mut on_progress: F,
+) -> Result<Vec<TranscriptSegment>, String>
+where
+    F: FnMut(&str, u64, usize),
+{
+    on_progress("checking_engine", 0, 0);
     let status = detect_stt_engine();
     if !status.available {
         return Err(format!("No local transcription engine found. {}", INSTALL_HINT));
     }
 
+    on_progress("extracting_audio", 0, 0);
     let wav_path = temp_dir.join(format!("stt_{}.wav", uuid::Uuid::new_v4()));
     extract_wav_for_stt(video_path, &wav_path)?;
 
     let result = match status.engine_name.as_deref() {
-        Some("faster-whisper") => run_faster_whisper(&wav_path, language),
-        Some(bin) => run_whisper_cli(bin, &wav_path, language, temp_dir),
+        Some("faster-whisper") => {
+            run_faster_whisper_streaming(&wav_path, language, &mut on_progress)
+        }
+        Some(bin) => {
+            on_progress("transcribing", 0, 0);
+            run_whisper_cli(bin, &wav_path, language, temp_dir)
+        }
         None => Err(format!("No local transcription engine found. {}", INSTALL_HINT)),
     };
 
@@ -126,7 +138,48 @@ fn run_whisper_cli(
     parse_srt(&content)
 }
 
-fn run_faster_whisper(wav_path: &Path, language: &str) -> Result<Vec<TranscriptSegment>, String> {
+#[derive(Debug, PartialEq, Eq)]
+pub enum FasterWhisperEvent {
+    Stage(String),
+    Segment(TranscriptSegment),
+}
+
+pub fn parse_faster_whisper_event_line(line: &str) -> Option<FasterWhisperEvent> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    match val.get("type").and_then(|v| v.as_str())? {
+        "stage" => {
+            let stage = val.get("stage")?.as_str()?;
+            Some(FasterWhisperEvent::Stage(stage.to_string()))
+        }
+        "segment" => {
+            let start_ms = val.get("start_ms")?.as_u64()?;
+            let end_ms = val.get("end_ms")?.as_u64()?;
+            let text = val.get("text")?.as_str()?.trim();
+            if text.is_empty() {
+                return None;
+            }
+            Some(FasterWhisperEvent::Segment(TranscriptSegment {
+                start_ms,
+                end_ms,
+                text: text.to_string(),
+            }))
+        }
+        _ => None,
+    }
+}
+
+fn run_faster_whisper_streaming<F>(
+    wav_path: &Path,
+    language: &str,
+    on_progress: &mut F,
+) -> Result<Vec<TranscriptSegment>, String>
+where
+    F: FnMut(&str, u64, usize),
+{
     // Load FFmpeg's 16kHz mono pcm_s16le WAV directly so PyAV 19+ metadata_errors mismatch is bypassed.
     let script = r#"
 import json, os, sys, wave
@@ -140,32 +193,70 @@ with wave.open(wav, "rb") as wf:
     pcm = wf.readframes(wf.getnframes())
 audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
 if audio.size == 0:
-    print("[]")
     sys.exit(0)
 device = os.environ.get("CLIPCONTEXT_WHISPER_DEVICE", "cpu").strip() or "cpu"
 model_name = os.environ.get("CLIPCONTEXT_WHISPER_SIZE", "small").strip() or "small"
+print(json.dumps({"type": "stage", "stage": "loading_model"}), flush=True)
 model = WhisperModel(model_name, device=device, compute_type="int8")
-segments, _ = model.transcribe(audio, language=lang)
-out = [
-    {"start_ms": int(s.start * 1000), "end_ms": int(s.end * 1000), "text": s.text.strip()}
-    for s in segments if s.text.strip()
-]
-print(json.dumps(out))
+print(json.dumps({"type": "stage", "stage": "transcribing"}), flush=True)
+segments, _ = model.transcribe(audio, language=lang, vad_filter=True)
+for s in segments:
+    text = s.text.strip()
+    if text:
+        print(json.dumps({"type": "segment", "start_ms": int(s.start * 1000), "end_ms": int(s.end * 1000), "text": text}), flush=True)
 "#;
-    let out = command_hidden("python")
-        .args(["-c", script])
+    let mut child = command_hidden("python")
+        .args(["-u", "-c", script])
         .arg(wav_path)
         .arg(language.trim())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("Failed to execute faster-whisper via python: {}", e))?;
 
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("faster-whisper failed: {}", stderr.trim()));
+    // Drain stderr on a separate thread so a full pipe buffer cannot deadlock stdout reading.
+    let stderr_handle = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = String::new();
+            let _ = pipe.read_to_string(&mut buf);
+            buf
+        })
+    });
+
+    let mut segments = Vec::new();
+    let mut last_end_ms = 0u64;
+
+    if let Some(stdout) = child.stdout.take() {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else {
+                continue;
+            };
+            match parse_faster_whisper_event_line(&line) {
+                Some(FasterWhisperEvent::Stage(stage)) => {
+                    on_progress(&stage, last_end_ms, segments.len());
+                }
+                Some(FasterWhisperEvent::Segment(seg)) => {
+                    last_end_ms = seg.end_ms;
+                    segments.push(seg);
+                    on_progress("transcribing", last_end_ms, segments.len());
+                }
+                None => {}
+            }
+        }
     }
 
-    serde_json::from_slice(&out.stdout)
-        .map_err(|e| format!("Failed to parse faster-whisper output: {}", e))
+    let status = child
+        .wait()
+        .map_err(|e| format!("Failed while waiting for faster-whisper exit: {}", e))?;
+    let stderr_text = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    if !status.success() {
+        return Err(format!("faster-whisper failed: {}", stderr_text.trim()));
+    }
+
+    Ok(segments)
 }
 
 pub fn parse_srt(content: &str) -> Result<Vec<TranscriptSegment>, String> {
@@ -246,5 +337,25 @@ mod tests {
         assert_eq!(segs[0].start_ms, 1250);
         assert_eq!(segs[0].end_ms, 3500);
         assert_eq!(segs[1].text, "Click submit and observe the error");
+    }
+
+    #[test]
+    fn parses_faster_whisper_ndjson_events() {
+        let stage = parse_faster_whisper_event_line(r#"{"type":"stage","stage":"loading_model"}"#);
+        assert_eq!(stage, Some(FasterWhisperEvent::Stage("loading_model".to_string())));
+
+        let seg = parse_faster_whisper_event_line(
+            r#"{"type":"segment","start_ms":1200,"end_ms":3400,"text":"Halo dunia"}"#,
+        );
+        assert_eq!(
+            seg,
+            Some(FasterWhisperEvent::Segment(TranscriptSegment {
+                start_ms: 1200,
+                end_ms: 3400,
+                text: "Halo dunia".to_string(),
+            }))
+        );
+
+        assert_eq!(parse_faster_whisper_event_line("not json"), None);
     }
 }

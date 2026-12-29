@@ -49,3 +49,11 @@ export interface RecordingStatus {
   clip_id: string | null;
   started_at_ms: number | null;
 }
+
+export interface TranscribeProgress {
+  clip_id: string;
+  stage: "checking_engine" | "extracting_audio" | "loading_model" | "transcribing" | string;
+  current_ms: number;
+  total_ms: number;
+  segments_count: number;
+}

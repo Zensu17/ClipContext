@@ -1,6 +1,13 @@
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
-import { formatTimestamp, parseTimestampInput } from "../lib/format";
-import type { ClipRecord, SttEngineStatus, TranscriptSegment } from "../types/clip";
+import { formatDuration, formatTimestamp, parseTimestampInput } from "../lib/format";
+import { isTauriRuntime } from "../lib/tauri";
+import type {
+  ClipRecord,
+  SttEngineStatus,
+  TranscribeProgress,
+  TranscriptSegment,
+} from "../types/clip";
 
 interface TranscriptPaneProps {
   clip: ClipRecord;
@@ -29,6 +36,8 @@ export function TranscriptPane({
 }: TranscriptPaneProps) {
   const [rows, setRows] = useState<EditableSegment[]>([]);
   const [language, setLanguage] = useState("auto");
+  const [transcribing, setTranscribing] = useState(false);
+  const [progress, setProgress] = useState<TranscribeProgress | null>(null);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; message: string } | null>(null);
 
   useEffect(() => {
@@ -40,7 +49,31 @@ export function TranscriptPane({
       })),
     );
     setFeedback(null);
+    setProgress(null);
   }, [clip.id, clip.transcript_segments]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+
+    void listen<TranscribeProgress>("transcribe-progress", (event) => {
+      if (event.payload.clip_id === clip.id) {
+        setProgress(event.payload);
+      }
+    }).then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, [clip.id]);
 
   const handleAddRow = () => {
     const lastEndMs =
@@ -86,13 +119,43 @@ export function TranscriptPane({
 
   const handleTranscribe = async () => {
     setFeedback(null);
+    setTranscribing(true);
+    setProgress({
+      clip_id: clip.id,
+      stage: "checking_engine",
+      current_ms: 0,
+      total_ms: Math.max(0, clip.duration_ms),
+      segments_count: 0,
+    });
     try {
       await onTranscribeLocal(language);
       setFeedback({ kind: "ok", message: "Local transcription finished." });
     } catch (err) {
       setFeedback({ kind: "err", message: String(err) });
+    } finally {
+      setTranscribing(false);
+      setProgress(null);
     }
   };
+
+  const progressText = (() => {
+    if (!progress) return null;
+    switch (progress.stage) {
+      case "checking_engine":
+        return "Checking local transcription engine...";
+      case "extracting_audio":
+        return "Extracting audio track with FFmpeg...";
+      case "loading_model":
+        return "Loading local Whisper model...";
+      case "transcribing":
+        if (progress.total_ms > 0) {
+          return `Transcribing ${formatDuration(progress.current_ms)} / ${formatDuration(progress.total_ms)} (${progress.segments_count} segments)...`;
+        }
+        return `Transcribing (${progress.segments_count} segments)...`;
+      default:
+        return "Transcribing...";
+    }
+  })();
 
   const handleImport = async () => {
     setFeedback(null);
@@ -133,10 +196,10 @@ export function TranscriptPane({
           <button
             type="button"
             onClick={handleTranscribe}
-            disabled={busy}
+            disabled={busy || transcribing}
             className="control-surface min-h-[38px] px-3 text-xs font-medium"
           >
-            Transcribe Locally
+            {transcribing ? "Transcribing..." : "Transcribe Locally"}
           </button>
 
           <button
@@ -171,6 +234,12 @@ export function TranscriptPane({
       {sttStatus && !sttStatus.available && (
         <p className="mt-2 text-xs" style={{ color: "var(--text-secondary)" }}>
           Local STT engine not detected. {sttStatus.install_hint}
+        </p>
+      )}
+
+      {transcribing && progressText && (
+        <p role="status" aria-live="polite" className="font-mono-readout mt-2 text-xs" style={{ color: "var(--text-secondary)" }}>
+          {progressText}
         </p>
       )}
 
