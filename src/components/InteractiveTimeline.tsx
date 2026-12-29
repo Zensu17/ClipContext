@@ -1,0 +1,288 @@
+import {
+  Redo2,
+  RotateCcw,
+  Scissors,
+  Trash2,
+  Undo2,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { useRef, useState } from "react";
+import { formatDuration, formatTimestamp } from "../lib/format";
+import type { BlurRegion, KeepRange, TranscriptSegment } from "../types/clip";
+
+interface InteractiveTimelineProps {
+  durationMs: number;
+  currentTimeMs: number;
+  waveform: number[];
+  keepRanges: KeepRange[];
+  segments: TranscriptSegment[];
+  blurRegions: BlurRegion[];
+  canUndo: boolean;
+  canRedo: boolean;
+  onSeekMs: (ms: number) => void;
+  onSplitAtPlayhead: () => void;
+  onRemoveRange: (index: number) => void;
+  onResetCuts: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+}
+
+export function InteractiveTimeline({
+  durationMs,
+  currentTimeMs,
+  waveform,
+  keepRanges,
+  segments,
+  blurRegions,
+  canUndo,
+  canRedo,
+  onSeekMs,
+  onSplitAtPlayhead,
+  onRemoveRange,
+  onResetCuts,
+  onUndo,
+  onRedo,
+}: InteractiveTimelineProps) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [scrubbing, setScrubbing] = useState(false);
+
+  const safeDur = Math.max(100, durationMs);
+  const keptTotalMs = keepRanges.reduce(
+    (sum, r) => sum + Math.max(0, r.end_ms - r.start_ms),
+    0,
+  );
+  const playheadPct = Math.max(0, Math.min(100, (currentTimeMs / safeDur) * 100));
+
+  const seekFromClientX = (clientX: number) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    onSeekMs(Math.round(ratio * safeDur));
+  };
+
+  return (
+    <section aria-label="Interactive video timeline" className="studio-card space-y-2.5 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-semibold">Timeline</span>
+          <span className="font-mono-readout" style={{ color: "var(--text-secondary)" }}>
+            {formatTimestamp(currentTimeMs)} / {formatDuration(safeDur)}
+          </span>
+          <span className="font-mono-readout" style={{ color: "var(--text-secondary)" }}>
+            · {keepRanges.length} part{keepRanges.length === 1 ? "" : "s"} ({formatDuration(keptTotalMs)} kept)
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onSplitAtPlayhead}
+            title="Split clip at playhead"
+            className="control-surface flex min-h-[30px] items-center gap-1 px-2.5 text-xs font-medium"
+          >
+            <Scissors className="h-3 w-3" aria-hidden="true" />
+            Split
+          </button>
+
+          <button
+            type="button"
+            onClick={onUndo}
+            disabled={!canUndo}
+            aria-label="Undo edit"
+            title="Undo"
+            className="control-surface flex h-[30px] w-[30px] items-center justify-center"
+          >
+            <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onRedo}
+            disabled={!canRedo}
+            aria-label="Redo edit"
+            title="Redo"
+            className="control-surface flex h-[30px] w-[30px] items-center justify-center"
+          >
+            <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onResetCuts}
+            title="Restore full clip"
+            className="control-surface flex min-h-[30px] items-center gap-1 px-2.5 text-xs"
+          >
+            <RotateCcw className="h-3 w-3" aria-hidden="true" />
+            Reset
+          </button>
+
+          <div className="flex items-center gap-1 pl-1">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.max(1, z - 0.5))}
+              disabled={zoom <= 1}
+              aria-label="Zoom out timeline"
+              className="control-surface flex h-[30px] w-[30px] items-center justify-center"
+            >
+              <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <span className="font-mono-readout w-8 text-center text-[11px]" style={{ color: "var(--text-secondary)" }}>
+              {zoom.toFixed(1)}x
+            </span>
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.min(4, z + 0.5))}
+              disabled={zoom >= 4}
+              aria-label="Zoom in timeline"
+              className="control-surface flex h-[30px] w-[30px] items-center justify-center"
+            >
+              <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto pb-1">
+        <div
+          ref={trackRef}
+          onPointerDown={(e) => {
+            if ((e.target as HTMLElement).closest("button")) return;
+            e.currentTarget.setPointerCapture(e.pointerId);
+            setScrubbing(true);
+            seekFromClientX(e.clientX);
+          }}
+          onPointerMove={(e) => {
+            if (scrubbing) seekFromClientX(e.clientX);
+          }}
+          onPointerUp={() => setScrubbing(false)}
+          onPointerCancel={() => setScrubbing(false)}
+          className="relative h-[86px] cursor-pointer select-none overflow-hidden rounded-[8px] border"
+          style={{
+            width: `${zoom * 100}%`,
+            minWidth: "100%",
+            backgroundColor: "var(--bg-canvas)",
+            borderColor: "var(--border-subtle)",
+          }}
+        >
+          {/* Kept segments track */}
+          <div className="absolute inset-x-0 top-1 h-8">
+            {keepRanges.map((r, idx) => {
+              const left = (r.start_ms / safeDur) * 100;
+              const width = Math.max(0.6, ((r.end_ms - r.start_ms) / safeDur) * 100);
+              return (
+                <div
+                  key={`${r.start_ms}-${r.end_ms}-${idx}`}
+                  className="group absolute inset-y-0 flex items-center justify-end overflow-hidden rounded-[5px] border"
+                  style={{
+                    left: `${left}%`,
+                    width: `${width}%`,
+                    backgroundColor: "var(--accent-soft)",
+                    borderColor: "var(--accent)",
+                  }}
+                >
+                  {keepRanges.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemoveRange(idx);
+                      }}
+                      aria-label={`Remove segment ${idx + 1}`}
+                      title="Remove this section from export"
+                      className="mr-0.5 flex h-5 w-5 items-center justify-center rounded bg-black/70 text-white opacity-90 hover:bg-red-700"
+                    >
+                      <Trash2 className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Audio waveform */}
+          {waveform.length > 0 && (
+            <svg
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-10 h-6 w-full"
+              viewBox={`0 0 ${waveform.length} 24`}
+              preserveAspectRatio="none"
+            >
+              {waveform.map((peak, i) => {
+                const h = Math.max(1, peak * 22);
+                const y = (24 - h) / 2;
+                return (
+                  <rect
+                    key={i}
+                    x={i}
+                    y={y}
+                    width={0.8}
+                    height={h}
+                    fill="var(--text-secondary)"
+                    opacity={0.65}
+                  />
+                );
+              })}
+            </svg>
+          )}
+
+          {/* Captions track */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-4 h-2.5">
+            {segments.map((s, idx) => {
+              const left = (s.start_ms / safeDur) * 100;
+              const width = Math.max(0.35, ((s.end_ms - s.start_ms) / safeDur) * 100);
+              return (
+                <div
+                  key={`${s.start_ms}-${idx}`}
+                  className="absolute inset-y-0 rounded-sm"
+                  style={{
+                    left: `${left}%`,
+                    width: `${width}%`,
+                    backgroundColor: "#60a5fa",
+                    opacity: 0.72,
+                  }}
+                />
+              );
+            })}
+          </div>
+
+          {/* Blur region markers */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-1 h-2">
+            {blurRegions.map((b) => {
+              const left = (b.start_ms / safeDur) * 100;
+              const width = Math.max(0.5, ((b.end_ms - b.start_ms) / safeDur) * 100);
+              return (
+                <div
+                  key={b.id}
+                  className="absolute inset-y-0 rounded-sm"
+                  style={{
+                    left: `${left}%`,
+                    width: `${width}%`,
+                    backgroundColor: "#fbbf24",
+                    opacity: 0.85,
+                  }}
+                />
+              );
+            })}
+          </div>
+
+          {/* Playhead */}
+          <div
+            className="pointer-events-none absolute inset-y-0 w-0.5"
+            style={{
+              left: `${playheadPct}%`,
+              backgroundColor: "var(--text-primary)",
+            }}
+          >
+            <div
+              className="h-2.5 w-2.5 -translate-x-[4px] rounded-b-sm"
+              style={{ backgroundColor: "var(--text-primary)" }}
+            />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

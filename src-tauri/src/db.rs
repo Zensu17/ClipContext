@@ -21,6 +21,48 @@ pub struct TranscriptSegment {
     pub words: Vec<WordTimestamp>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeepRange {
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BlurRegion {
+    pub id: String,
+    pub x_pct: f32,
+    pub y_pct: f32,
+    pub w_pct: f32,
+    pub h_pct: f32,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub strength: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ClipEditPlan {
+    pub keep_ranges: Vec<KeepRange>,
+    pub aspect_ratio: String,
+    pub crop_mode: String,
+    pub speed: f64,
+    pub voice_enhance: bool,
+    pub blur_regions: Vec<BlurRegion>,
+}
+
+impl Default for ClipEditPlan {
+    fn default() -> Self {
+        Self {
+            keep_ranges: Vec::new(),
+            aspect_ratio: "original".to_string(),
+            crop_mode: "blur_bg".to_string(),
+            speed: 1.0,
+            voice_enhance: false,
+            blur_regions: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClipRecord {
     pub id: String,
@@ -35,6 +77,8 @@ pub struct ClipRecord {
     pub transcript_text: String,
     pub transcript_segments: Vec<TranscriptSegment>,
     pub transcript_status: String,
+    #[serde(default)]
+    pub edits: ClipEditPlan,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -116,6 +160,7 @@ impl Database {
                  transcript_text TEXT NOT NULL DEFAULT '',
                  transcript_segments_json TEXT NOT NULL DEFAULT '[]',
                  transcript_status TEXT NOT NULL DEFAULT 'none',
+                 edits_json TEXT NOT NULL DEFAULT '{}',
                  created_at TEXT NOT NULL,
                  updated_at TEXT NOT NULL
              );
@@ -132,6 +177,24 @@ impl Database {
              );",
         )
         .map_err(|e| format!("Failed to initialize database schema: {}", e))?;
+
+        let has_edits_col = {
+            let mut stmt = conn
+                .prepare("PRAGMA table_info(clips)")
+                .map_err(|e| format!("Failed to inspect clips schema: {}", e))?;
+            let cols = stmt
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(|e| format!("Failed to read clips columns: {}", e))?;
+            let found = cols.filter_map(Result::ok).any(|name| name == "edits_json");
+            found
+        };
+        if !has_edits_col {
+            conn.execute(
+                "ALTER TABLE clips ADD COLUMN edits_json TEXT NOT NULL DEFAULT '{}'",
+                [],
+            )
+            .map_err(|e| format!("Failed to migrate edits_json column: {}", e))?;
+        }
         Ok(())
     }
 
@@ -186,6 +249,7 @@ impl Database {
             transcript_text: String::new(),
             transcript_segments: Vec::new(),
             transcript_status: "none".to_string(),
+            edits: ClipEditPlan::default(),
             created_at: now.clone(),
             updated_at: now,
         })
@@ -278,13 +342,15 @@ impl Database {
             .query_row(
                 "SELECT id, title, notes, tags, file_path, thumb_path, markdown_path,
                         duration_ms, file_size_bytes, transcript_text, transcript_segments_json,
-                        transcript_status, created_at, updated_at
+                        transcript_status, edits_json, created_at, updated_at
                  FROM clips WHERE id = ?1",
                 params![id],
                 |row| {
                     let segments_json: String = row.get(10)?;
                     let transcript_segments: Vec<TranscriptSegment> =
                         serde_json::from_str(&segments_json).unwrap_or_default();
+                    let edits_json: String = row.get(12)?;
+                    let edits: ClipEditPlan = serde_json::from_str(&edits_json).unwrap_or_default();
                     Ok(ClipRecord {
                         id: row.get(0)?,
                         title: row.get(1)?,
@@ -298,8 +364,9 @@ impl Database {
                         transcript_text: row.get(9)?,
                         transcript_segments,
                         transcript_status: row.get(11)?,
-                        created_at: row.get(12)?,
-                        updated_at: row.get(13)?,
+                        edits,
+                        created_at: row.get(13)?,
+                        updated_at: row.get(14)?,
                     })
                 },
             )
@@ -400,6 +467,25 @@ impl Database {
 
         self.get_clip(id)?
             .ok_or_else(|| format!("Clip disappeared after transcript update: {}", id))
+    }
+
+    pub fn update_clip_edits(&self, id: &str, edits: &ClipEditPlan) -> Result<ClipRecord, String> {
+        let now = Utc::now().to_rfc3339();
+        let edits_json = serde_json::to_string(edits)
+            .map_err(|e| format!("Failed to serialize clip edits: {}", e))?;
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned".to_string())?;
+        let updated = conn
+            .execute(
+                "UPDATE clips SET edits_json = ?1, updated_at = ?2 WHERE id = ?3",
+                params![edits_json, now, id],
+            )
+            .map_err(|e| format!("Failed to save clip edits: {}", e))?;
+        if updated == 0 {
+            return Err(format!("Clip not found: {}", id));
+        }
+        drop(conn);
+        self.get_clip(id)?
+            .ok_or_else(|| format!("Clip disappeared after edits update: {}", id))
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, String> {
@@ -597,5 +683,40 @@ mod tests {
             db.load_performance_settings().expect("reload settings"),
             custom
         );
+    }
+
+    #[test]
+    fn persists_clip_edit_plan() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        db.insert_clip(sample_input("clip-edit", "Edit Test", "demo"))
+            .expect("insert");
+        let plan = ClipEditPlan {
+            keep_ranges: vec![
+                KeepRange {
+                    start_ms: 0,
+                    end_ms: 1500,
+                },
+                KeepRange {
+                    start_ms: 2000,
+                    end_ms: 4000,
+                },
+            ],
+            aspect_ratio: "9:16".to_string(),
+            crop_mode: "blur_bg".to_string(),
+            speed: 1.25,
+            voice_enhance: true,
+            blur_regions: vec![BlurRegion {
+                id: "b1".to_string(),
+                x_pct: 10.0,
+                y_pct: 20.0,
+                w_pct: 30.0,
+                h_pct: 15.0,
+                start_ms: 500,
+                end_ms: 1400,
+                strength: 12,
+            }],
+        };
+        let saved = db.update_clip_edits("clip-edit", &plan).expect("save edits");
+        assert_eq!(saved.edits, plan);
     }
 }

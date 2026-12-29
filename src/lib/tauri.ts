@@ -1,9 +1,11 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type {
+  ClipEditPlan,
   ClipRecord,
   ClipSummary,
   EnvironmentStatus,
+  KeepRange,
   PerformanceConfigBundle,
   PerformanceSettings,
   RecordingStatus,
@@ -134,12 +136,32 @@ export async function transcribeClipLocal(
   });
 }
 
+export async function updateClipEdits(
+  id: string,
+  edits: ClipEditPlan,
+): Promise<ClipRecord> {
+  return invoke<ClipRecord>("update_clip_edits", { id, edits });
+}
+
+export async function getClipWaveform(id: string, numBins = 240): Promise<number[]> {
+  return invoke<number[]>("get_clip_waveform", { id, numBins });
+}
+
+export async function detectClipSilence(
+  id: string,
+  noiseDb = -32,
+  minSilenceSec = 0.8,
+): Promise<KeepRange[]> {
+  return invoke<KeepRange[]>("detect_clip_silence", { id, noiseDb, minSilenceSec });
+}
+
 export async function exportVideoClip(
   id: string,
   startSec: number,
   endSec: number | null,
   burnSubtitles: boolean,
   subtitleStyle?: SubtitleStyle,
+  edits?: ClipEditPlan,
 ): Promise<string> {
   return invoke<string>("export_video_clip", {
     id,
@@ -147,6 +169,7 @@ export async function exportVideoClip(
     endSec,
     burnSubtitles,
     subtitleStyle: subtitleStyle ?? null,
+    edits: edits ?? null,
   });
 }
 

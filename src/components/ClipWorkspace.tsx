@@ -1,10 +1,21 @@
-import { Copy, FileCode2, FileText, FolderOpen, Film, Subtitles, Trash2 } from "lucide-react";
+import {
+  Copy,
+  FileCode2,
+  FileText,
+  FolderOpen,
+  Film,
+  Scissors,
+  Subtitles,
+  Trash2,
+} from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { formatDuration, formatFileSize } from "../lib/format";
-import { resolveAssetUrl } from "../lib/tauri";
+import { getClipWaveform, resolveAssetUrl } from "../lib/tauri";
+import { useEditorStore } from "../store/useEditorStore";
 import type {
+  ClipEditPlan,
   ClipRecord,
   EffectiveRuntimeConfig,
   SttEngineStatus,
@@ -13,7 +24,9 @@ import type {
 } from "../types/clip";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ExportPane } from "./ExportPane";
+import { InteractiveTimeline } from "./InteractiveTimeline";
 import { TranscriptPane } from "./TranscriptPane";
+import { VideoEditPane } from "./VideoEditPane";
 import { VideoStage } from "./VideoStage";
 
 interface ClipWorkspaceProps {
@@ -25,6 +38,8 @@ interface ClipWorkspaceProps {
   busy: boolean;
   onSubtitleStyleChange: (next: SubtitleStyle) => void;
   onSaveMeta: (id: string, title: string, notes: string, tags: string) => Promise<void>;
+  onSaveEdits: (id: string, edits: ClipEditPlan) => Promise<void>;
+  onDetectSilence: (id: string, noiseDb: number, minSilenceSec: number) => Promise<import("../types/clip").KeepRange[]>;
   onSaveTranscript: (id: string, segments: TranscriptSegment[]) => Promise<void>;
   onAutoSplit: (id: string, maxCharsPerLine: number) => Promise<void>;
   onImportSrt: (id: string) => Promise<void>;
@@ -35,6 +50,7 @@ interface ClipWorkspaceProps {
     endSec: number | null,
     burnSubtitles: boolean,
     subtitleStyle: SubtitleStyle,
+    edits: ClipEditPlan,
   ) => Promise<string>;
   onCancelExport: () => Promise<void>;
   onExportSubtitle: (
@@ -48,7 +64,7 @@ interface ClipWorkspaceProps {
   onDeleteClip: (id: string) => Promise<void>;
 }
 
-type StudioTab = "captions" | "export" | "notes";
+type StudioTab = "captions" | "edit" | "export" | "notes";
 
 export function ClipWorkspace({
   clip,
@@ -59,6 +75,8 @@ export function ClipWorkspace({
   busy,
   onSubtitleStyleChange,
   onSaveMeta,
+  onSaveEdits,
+  onDetectSilence,
   onSaveTranscript,
   onAutoSplit,
   onImportSrt,
@@ -78,9 +96,27 @@ export function ClipWorkspace({
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState("");
   const [notes, setNotes] = useState("");
-  const [startSec, setStartSec] = useState(0);
-  const [endSec, setEndSec] = useState(0);
   const [confirmOpen, setConfirmOpen] = useState(false);
+
+  const {
+    edits,
+    past,
+    future,
+    waveform,
+    drawingBlur,
+    hydrate,
+    setWaveform,
+    setDrawingBlur,
+    commitEdits,
+    undo,
+    redo,
+    splitAt,
+    removeRange,
+    resetCuts,
+    applyKeepRanges,
+    addBlurRegion,
+    removeBlurRegion,
+  } = useEditorStore();
 
   useEffect(() => {
     if (!clip) return;
@@ -88,9 +124,18 @@ export function ClipWorkspace({
     setTags(clip.tags);
     setNotes(clip.notes);
     setCurrentTimeMs(0);
-    setStartSec(0);
-    setEndSec(clip.duration_ms > 0 ? Number((clip.duration_ms / 1000).toFixed(1)) : 1);
-  }, [clip?.id]);
+    hydrate(clip.id, clip.edits, clip.duration_ms);
+
+    let cancelled = false;
+    void getClipWaveform(clip.id, 240)
+      .then((peaks) => {
+        if (!cancelled) setWaveform(peaks);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [clip?.id, hydrate, setWaveform]);
 
   if (loading) {
     return (
@@ -141,9 +186,21 @@ export function ClipWorkspace({
 
   const tabs: Array<{ id: StudioTab; label: string; icon: React.ReactNode }> = [
     { id: "captions", label: "Captions & Style", icon: <Subtitles className="h-3.5 w-3.5" aria-hidden="true" /> },
+    { id: "edit", label: "Edit Video", icon: <Scissors className="h-3.5 w-3.5" aria-hidden="true" /> },
     { id: "export", label: "Export Video & Subtitle", icon: <Film className="h-3.5 w-3.5" aria-hidden="true" /> },
     { id: "notes", label: "Notes & AI Context", icon: <FileText className="h-3.5 w-3.5" aria-hidden="true" /> },
   ];
+
+  const seekToMs = (ms: number) => {
+    setCurrentTimeMs(ms);
+    if (videoRef.current) {
+      videoRef.current.currentTime = ms / 1000;
+    }
+  };
+
+  const firstStartSec = (edits.keep_ranges[0]?.start_ms ?? 0) / 1000;
+  const lastEndSec =
+    (edits.keep_ranges[edits.keep_ranges.length - 1]?.end_ms ?? clip.duration_ms) / 1000;
 
   return (
     <main className="flex-1 overflow-y-auto p-4 lg:p-6">
@@ -208,17 +265,46 @@ export function ClipWorkspace({
           currentTimeMs={currentTimeMs}
           segments={clip.transcript_segments}
           subtitleStyle={subtitleStyle}
+          edits={edits}
+          drawingBlur={drawingBlur}
           replayNonce={replayNonce}
-          startSec={startSec}
-          endSec={endSec}
           onTimeUpdateMs={setCurrentTimeMs}
-          onTrimChange={(s, e) => {
-            setStartSec(s);
-            setEndSec(e);
-          }}
           onMarginVChange={(margin_v) =>
             onSubtitleStyleChange({ ...subtitleStyle, margin_v })
           }
+          onAddBlurRegion={(r) => {
+            addBlurRegion(r);
+            toast.success("Blur box added.");
+          }}
+          onFinishDrawingBlur={() => setDrawingBlur(false)}
+        />
+
+        <InteractiveTimeline
+          durationMs={clip.duration_ms}
+          currentTimeMs={currentTimeMs}
+          waveform={waveform}
+          keepRanges={edits.keep_ranges}
+          segments={clip.transcript_segments}
+          blurRegions={edits.blur_regions}
+          canUndo={past.length > 0}
+          canRedo={future.length > 0}
+          onSeekMs={seekToMs}
+          onSplitAtPlayhead={() => {
+            if (splitAt(currentTimeMs, clip.duration_ms)) {
+              toast.success("Clip split at playhead.");
+            } else {
+              toast.info("Move playhead away from an edge to split.");
+            }
+          }}
+          onRemoveRange={(idx) => {
+            if (removeRange(idx)) toast.info("Section removed from export.");
+          }}
+          onResetCuts={() => {
+            resetCuts(clip.duration_ms);
+            toast.info("Full clip restored.");
+          }}
+          onUndo={() => undo()}
+          onRedo={() => redo()}
         />
 
         <div
@@ -278,17 +364,43 @@ export function ClipWorkspace({
               />
             )}
 
+            {activeTab === "edit" && (
+              <VideoEditPane
+                clipId={clip.id}
+                durationMs={clip.duration_ms}
+                edits={edits}
+                drawingBlur={drawingBlur}
+                busy={busy}
+                onEditsChange={commitEdits}
+                onToggleDrawingBlur={setDrawingBlur}
+                onRemoveBlur={removeBlurRegion}
+                onDetectSilence={async (noiseDb, minSilenceSec) => {
+                  const ranges = await onDetectSilence(clip.id, noiseDb, minSilenceSec);
+                  applyKeepRanges(ranges);
+                }}
+                onSaveEdits={onSaveEdits}
+              />
+            )}
+
             {activeTab === "export" && (
               <ExportPane
                 clip={clip}
                 effectiveConfig={effectiveConfig}
                 subtitleStyle={subtitleStyle}
-                startSec={startSec}
-                endSec={endSec}
+                edits={edits}
+                startSec={firstStartSec}
+                endSec={lastEndSec}
                 busy={busy}
                 onTrimChange={(s, e) => {
-                  setStartSec(s);
-                  setEndSec(e);
+                  commitEdits({
+                    ...edits,
+                    keep_ranges: [
+                      {
+                        start_ms: Math.max(0, Math.round(s * 1000)),
+                        end_ms: Math.max(Math.round(s * 1000) + 100, Math.round(e * 1000)),
+                      },
+                    ],
+                  });
                 }}
                 onExportVideo={onExportVideo}
                 onCancelExport={onCancelExport}

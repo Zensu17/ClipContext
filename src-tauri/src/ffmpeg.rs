@@ -1,3 +1,4 @@
+use crate::db::{ClipEditPlan, KeepRange};
 use crate::hardware::EffectiveRuntimeConfig;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -31,6 +32,9 @@ pub struct FfmpegStatus {
 pub struct MediaProbe {
     pub duration_ms: i64,
     pub file_size_bytes: i64,
+    pub width: u32,
+    pub height: u32,
+    pub has_audio: bool,
 }
 
 pub struct RecordingSession {
@@ -274,7 +278,14 @@ pub fn probe_media(path: &Path) -> Result<MediaProbe, String> {
         .len() as i64;
 
     let out = command_hidden("ffprobe")
-        .args(["-v", "quiet", "-print_format", "json", "-show_format"])
+        .args([
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+        ])
         .arg(path)
         .output()
         .map_err(|e| format!("Failed to run ffprobe: {}", e))?;
@@ -283,6 +294,9 @@ pub fn probe_media(path: &Path) -> Result<MediaProbe, String> {
         return Ok(MediaProbe {
             duration_ms: 0,
             file_size_bytes,
+            width: 1920,
+            height: 1080,
+            has_audio: true,
         });
     }
 
@@ -295,10 +309,553 @@ pub fn probe_media(path: &Path) -> Result<MediaProbe, String> {
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(0.0);
 
+    let mut width = 0u32;
+    let mut height = 0u32;
+    let mut has_audio = false;
+    if let Some(streams) = parsed.get("streams").and_then(|s| s.as_array()) {
+        for s in streams {
+            match s.get("codec_type").and_then(|c| c.as_str()) {
+                Some("video") if width == 0 => {
+                    width = s.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    height = s.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                }
+                Some("audio") => has_audio = true,
+                _ => {}
+            }
+        }
+    }
+
     Ok(MediaProbe {
         duration_ms: (duration_sec * 1000.0).round() as i64,
         file_size_bytes,
+        width: if width > 0 { width } else { 1920 },
+        height: if height > 0 { height } else { 1080 },
+        has_audio,
     })
+}
+
+pub fn target_dimensions(
+    aspect_ratio: &str,
+    src_w: u32,
+    src_h: u32,
+    eco_cap_720: bool,
+) -> (u32, u32) {
+    match aspect_ratio {
+        "9:16" => {
+            if eco_cap_720 {
+                (720, 1280)
+            } else {
+                (1080, 1920)
+            }
+        }
+        "1:1" => {
+            if eco_cap_720 {
+                (720, 720)
+            } else {
+                (1080, 1080)
+            }
+        }
+        "4:5" => {
+            if eco_cap_720 {
+                (720, 900)
+            } else {
+                (1080, 1350)
+            }
+        }
+        "16:9" => {
+            if eco_cap_720 {
+                (1280, 720)
+            } else {
+                (1920, 1080)
+            }
+        }
+        _ => {
+            let mut w = src_w.max(2);
+            let mut h = src_h.max(2);
+            if eco_cap_720 && h > 720 {
+                w = ((w as f64 * 720.0) / h as f64).round() as u32;
+                h = 720;
+            }
+            (w - (w % 2), h - (h % 2))
+        }
+    }
+}
+
+pub fn extract_waveform_peaks(video_path: &Path, num_bins: usize) -> Result<Vec<f32>, String> {
+    let bins = num_bins.clamp(40, 800);
+    let out = command_hidden("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(video_path)
+        .args(["-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"])
+        .output()
+        .map_err(|e| format!("Failed to extract waveform audio: {}", e))?;
+
+    if !out.status.success() || out.stdout.len() < 2 {
+        return Ok(vec![0.0; bins]);
+    }
+
+    let sample_count = out.stdout.len() / 2;
+    let mut peaks = vec![0.0f32; bins];
+    for (i, chunk) in out.stdout.chunks_exact(2).enumerate() {
+        let sample = i16::from_le_bytes([chunk[0], chunk[1]]).unsigned_abs() as f32 / 32768.0;
+        let bucket = (i * bins / sample_count).min(bins - 1);
+        if sample > peaks[bucket] {
+            peaks[bucket] = sample;
+        }
+    }
+
+    let max_peak = peaks.iter().copied().fold(0.0f32, f32::max);
+    if max_peak > 0.001 {
+        for p in &mut peaks {
+            *p = (*p / max_peak).clamp(0.0, 1.0);
+        }
+    }
+    Ok(peaks)
+}
+
+pub fn detect_speech_keep_ranges(
+    video_path: &Path,
+    total_duration_ms: u64,
+    noise_db: f64,
+    min_silence_sec: f64,
+) -> Result<Vec<KeepRange>, String> {
+    let db = noise_db.clamp(-60.0, -10.0);
+    let dur = min_silence_sec.clamp(0.25, 5.0);
+    let filter = format!("silencedetect=noise={}dB:d={:.2}", db, dur);
+
+    let out = command_hidden("ffmpeg")
+        .args(["-hide_banner", "-i"])
+        .arg(video_path)
+        .args(["-af", &filter, "-f", "null", "-"])
+        .output()
+        .map_err(|e| format!("Failed to run FFmpeg silencedetect: {}", e))?;
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    Ok(parse_silencedetect_to_keep_ranges(
+        &stderr,
+        total_duration_ms,
+        120,
+    ))
+}
+
+pub fn parse_silencedetect_to_keep_ranges(
+    stderr: &str,
+    total_duration_ms: u64,
+    pad_ms: u64,
+) -> Vec<KeepRange> {
+    let mut silences: Vec<(u64, u64)> = Vec::new();
+    let mut open_start: Option<u64> = None;
+
+    for line in stderr.lines() {
+        if let Some(pos) = line.find("silence_start:") {
+            let val = line[pos + 14..].split_whitespace().next().unwrap_or("");
+            if let Ok(sec) = val.parse::<f64>() {
+                open_start = Some((sec.max(0.0) * 1000.0).round() as u64);
+            }
+        } else if let Some(pos) = line.find("silence_end:") {
+            let val = line[pos + 12..].split_whitespace().next().unwrap_or("");
+            if let Ok(sec) = val.parse::<f64>() {
+                let end_ms = (sec.max(0.0) * 1000.0).round() as u64;
+                if let Some(start_ms) = open_start.take() {
+                    silences.push((start_ms, end_ms));
+                }
+            }
+        }
+    }
+    if let Some(start_ms) = open_start.take() {
+        silences.push((start_ms, total_duration_ms));
+    }
+
+    if silences.is_empty() {
+        return vec![KeepRange {
+            start_ms: 0,
+            end_ms: total_duration_ms,
+        }];
+    }
+
+    let mut keeps = Vec::new();
+    let mut cursor = 0u64;
+    for (s_start, s_end) in silences {
+        let keep_end = s_start.saturating_add(pad_ms).min(total_duration_ms);
+        if keep_end > cursor + 200 {
+            keeps.push(KeepRange {
+                start_ms: cursor,
+                end_ms: keep_end,
+            });
+        }
+        cursor = s_end.saturating_sub(pad_ms).max(cursor);
+    }
+    if total_duration_ms > cursor + 200 {
+        keeps.push(KeepRange {
+            start_ms: cursor,
+            end_ms: total_duration_ms,
+        });
+    }
+
+    if keeps.is_empty() {
+        vec![KeepRange {
+            start_ms: 0,
+            end_ms: total_duration_ms,
+        }]
+    } else {
+        keeps
+    }
+}
+
+fn build_atempo_chain(speed: f64) -> String {
+    let mut remaining = speed.clamp(0.5, 4.0);
+    let mut parts = Vec::new();
+    while remaining > 2.0 {
+        parts.push("atempo=2.000".to_string());
+        remaining /= 2.0;
+    }
+    while remaining < 0.5 {
+        parts.push("atempo=0.500".to_string());
+        remaining /= 0.5;
+    }
+    parts.push(format!("atempo={:.3}", remaining));
+    parts.join(",")
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn export_clip_with_edits<F>(
+    input_path: &Path,
+    output_path: &Path,
+    edits: &ClipEditPlan,
+    probe: &MediaProbe,
+    subtitle_path: Option<&Path>,
+    total_output_ms: u64,
+    config: &EffectiveRuntimeConfig,
+    cancel_flag: &Arc<AtomicBool>,
+    mut on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(ExportProgressUpdate),
+{
+    let first_try = run_edited_export_once(
+        input_path,
+        output_path,
+        edits,
+        probe,
+        subtitle_path,
+        total_output_ms,
+        config,
+        &config.encoder,
+        cancel_flag,
+        &mut on_progress,
+    );
+    if first_try.is_ok() || cancel_flag.load(Ordering::Relaxed) || config.encoder == "libx264" {
+        return first_try.map(|_| config.encoder.clone());
+    }
+    run_edited_export_once(
+        input_path,
+        output_path,
+        edits,
+        probe,
+        subtitle_path,
+        total_output_ms,
+        config,
+        "libx264",
+        cancel_flag,
+        &mut on_progress,
+    )
+    .map(|_| "libx264".to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_edited_export_once<F>(
+    input_path: &Path,
+    output_path: &Path,
+    edits: &ClipEditPlan,
+    probe: &MediaProbe,
+    subtitle_path: Option<&Path>,
+    total_output_ms: u64,
+    config: &EffectiveRuntimeConfig,
+    encoder: &str,
+    cancel_flag: &Arc<AtomicBool>,
+    on_progress: &mut F,
+) -> Result<(), String>
+where
+    F: FnMut(ExportProgressUpdate),
+{
+    let speed = edits.speed.clamp(0.5, 4.0);
+    let ranges: Vec<KeepRange> = if edits.keep_ranges.is_empty() {
+        vec![KeepRange {
+            start_ms: 0,
+            end_ms: probe.duration_ms.max(100) as u64,
+        }]
+    } else {
+        edits
+            .keep_ranges
+            .iter()
+            .filter(|r| r.end_ms > r.start_ms + 50)
+            .cloned()
+            .collect()
+    };
+    if ranges.is_empty() {
+        return Err("No valid keep ranges left to export.".to_string());
+    }
+
+    let eco = config.tier == "eco";
+    let (target_w, target_h) = target_dimensions(&edits.aspect_ratio, probe.width, probe.height, eco);
+
+    let mut graph_parts: Vec<String> = Vec::new();
+    let mut v_label: String;
+    let mut a_label: Option<String> = None;
+
+    if ranges.len() == 1 {
+        let r = &ranges[0];
+        let s = r.start_ms as f64 / 1000.0;
+        let e = r.end_ms as f64 / 1000.0;
+        graph_parts.push(format!(
+            "[0:v]trim=start={:.3}:end={:.3},setpts=(PTS-STARTPTS)/{:.4}[vcut]",
+            s, e, speed
+        ));
+        v_label = "[vcut]".to_string();
+        if probe.has_audio {
+            let atempo = build_atempo_chain(speed);
+            graph_parts.push(format!(
+                "[0:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS,{}[acut]",
+                s, e, atempo
+            ));
+            a_label = Some("[acut]".to_string());
+        }
+    } else {
+        let mut concat_inputs = String::new();
+        let atempo = build_atempo_chain(speed);
+        for (idx, r) in ranges.iter().enumerate() {
+            let s = r.start_ms as f64 / 1000.0;
+            let e = r.end_ms as f64 / 1000.0;
+            graph_parts.push(format!(
+                "[0:v]trim=start={:.3}:end={:.3},setpts=(PTS-STARTPTS)/{:.4}[v{}]",
+                s, e, speed, idx
+            ));
+            if probe.has_audio {
+                graph_parts.push(format!(
+                    "[0:a]atrim=start={:.3}:end={:.3},asetpts=PTS-STARTPTS,{}[a{}]",
+                    s, e, atempo, idx
+                ));
+                concat_inputs.push_str(&format!("[v{}][a{}]", idx, idx));
+            } else {
+                concat_inputs.push_str(&format!("[v{}]", idx));
+            }
+        }
+        if probe.has_audio {
+            graph_parts.push(format!(
+                "{}concat=n={}:v=1:a=1[vcut][acut]",
+                concat_inputs,
+                ranges.len()
+            ));
+            a_label = Some("[acut]".to_string());
+        } else {
+            graph_parts.push(format!(
+                "{}concat=n={}:v=1:a=0[vcut]",
+                concat_inputs,
+                ranges.len()
+            ));
+        }
+        v_label = "[vcut]".to_string();
+    }
+
+    // Apply privacy blur overlays in source normalized coordinates after remapping timestamps.
+    for (idx, b) in edits.blur_regions.iter().enumerate() {
+        let bw = (((b.w_pct / 100.0) * probe.width as f32).round() as i32).max(16);
+        let bh = (((b.h_pct / 100.0) * probe.height as f32).round() as i32).max(16);
+        let bx = (((b.x_pct / 100.0) * probe.width as f32).round() as i32)
+            .clamp(0, (probe.width as i32 - bw).max(0));
+        let by = (((b.y_pct / 100.0) * probe.height as f32).round() as i32)
+            .clamp(0, (probe.height as i32 - bh).max(0));
+        let strength = b.strength.clamp(4, 24);
+        let s_out = crate::export::remap_time_ms(b.start_ms, &ranges, speed)
+            .unwrap_or(0) as f64
+            / 1000.0;
+        let e_out = crate::export::remap_time_ms(b.end_ms, &ranges, speed)
+            .unwrap_or(total_output_ms) as f64
+            / 1000.0;
+        if e_out <= s_out {
+            continue;
+        }
+        let next_v = format!("[vb{}]", idx);
+        graph_parts.push(format!(
+            "{}split[vbm{idx}][vbc{idx}];[vbc{idx}]crop={bw}:{bh}:{bx}:{by},boxblur={strength}:1[vbb{idx}];[vbm{idx}][vbb{idx}]overlay={bx}:{by}:enable='between(t,{s_out:.3},{e_out:.3})'{next_v}",
+            v_label
+        ));
+        v_label = next_v;
+    }
+
+    // Aspect ratio framing + even dimension normalization.
+    if edits.aspect_ratio != "original" {
+        if edits.crop_mode == "crop_center" {
+            graph_parts.push(format!(
+                "{}scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h}[vframe]",
+                v_label
+            ));
+        } else {
+            graph_parts.push(format!(
+                "{}split[vbg0][vfg0];[vbg0]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,crop={target_w}:{target_h},boxblur=20:2[vbg];[vfg0]scale={target_w}:{target_h}:force_original_aspect_ratio=decrease[vfg];[vbg][vfg]overlay=(W-w)/2:(H-h)/2[vframe]",
+                v_label
+            ));
+        }
+        v_label = "[vframe]".to_string();
+    } else {
+        graph_parts.push(format!(
+            "{}scale={target_w}:{target_h},setsar=1[vframe]",
+            v_label
+        ));
+        v_label = "[vframe]".to_string();
+    }
+
+    let mut sub_cwd: Option<&Path> = None;
+    if let Some(sub) = subtitle_path {
+        let parent = sub
+            .parent()
+            .ok_or_else(|| "Subtitle path has no parent directory.".to_string())?;
+        let file_name = sub
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| "Subtitle filename is not valid UTF-8.".to_string())?;
+        let is_ass = sub
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("ass"))
+            .unwrap_or(false);
+        let filter = if is_ass {
+            format!("ass='{}'", file_name)
+        } else {
+            format!("subtitles='{}'", file_name)
+        };
+        sub_cwd = Some(parent);
+        graph_parts.push(format!("{}{}[vout]", v_label, filter));
+        v_label = "[vout]".to_string();
+    }
+
+    if let Some(cur_a) = a_label.as_ref() {
+        if edits.voice_enhance {
+            graph_parts.push(format!(
+                "{}highpass=f=80,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11[aout]",
+                cur_a
+            ));
+            a_label = Some("[aout]".to_string());
+        }
+    }
+
+    let filter_complex = graph_parts.join(";");
+
+    let mut cmd = command_hidden("ffmpeg");
+    cmd.args(["-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats"])
+        .arg("-i")
+        .arg(input_path)
+        .args(["-filter_complex", &filter_complex])
+        .args(["-map", &v_label]);
+
+    if let Some(a_out) = a_label {
+        cmd.args(["-map", &a_out, "-c:a", "aac", "-b:a", "128k"]);
+    } else {
+        cmd.arg("-an");
+    }
+
+    if let Some(cwd) = sub_cwd {
+        cmd.current_dir(cwd);
+    }
+
+    push_video_encoder_args(
+        &mut cmd,
+        encoder,
+        &config.x264_preset,
+        config.quality_crf,
+        config.ffmpeg_threads,
+        false,
+    );
+
+    cmd.args(["-movflags", "+faststart", "-y"])
+        .arg(output_path)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to start FFmpeg edited export: {}", e))?;
+
+    let stderr_handle = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = String::new();
+            let _ = pipe.read_to_string(&mut buf);
+            buf
+        })
+    });
+
+    let mut current_ms = 0u64;
+    let mut speed_label = String::new();
+    let mut last_emit = Instant::now() - Duration::from_secs(1);
+
+    if let Some(stdout) = child.stdout.take() {
+        for line in BufReader::new(stdout).lines() {
+            if cancel_flag.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(output_path);
+                return Err("Export cancelled.".to_string());
+            }
+            let Ok(line) = line else {
+                continue;
+            };
+            let trimmed = line.trim();
+            if let Some(val) = trimmed.strip_prefix("out_time_us=") {
+                if let Ok(us) = val.parse::<u64>() {
+                    current_ms = us / 1000;
+                }
+            } else if let Some(val) = trimmed.strip_prefix("out_time_ms=") {
+                if let Ok(us) = val.parse::<u64>() {
+                    current_ms = us / 1000;
+                }
+            } else if let Some(val) = trimmed.strip_prefix("speed=") {
+                speed_label = val.trim().to_string();
+            } else if trimmed == "progress=continue" || trimmed == "progress=end" {
+                let is_end = trimmed == "progress=end";
+                if is_end || last_emit.elapsed() >= Duration::from_millis(120) {
+                    let pct = if is_end {
+                        100.0
+                    } else if total_output_ms > 0 {
+                        ((current_ms as f32 / total_output_ms as f32) * 100.0).clamp(0.0, 99.5)
+                    } else {
+                        0.0
+                    };
+                    on_progress(ExportProgressUpdate {
+                        current_ms: if is_end && total_output_ms > 0 {
+                            total_output_ms
+                        } else {
+                            current_ms
+                        },
+                        total_ms: total_output_ms,
+                        percent: pct,
+                        speed: speed_label.clone(),
+                        encoder: encoder.to_string(),
+                    });
+                    last_emit = Instant::now();
+                }
+            }
+        }
+    }
+
+    if cancel_flag.load(Ordering::Relaxed) {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_file(output_path);
+        return Err("Export cancelled.".to_string());
+    }
+
+    let status = child
+        .wait()
+        .map_err(|e| format!("Failed waiting for FFmpeg edited export: {}", e))?;
+    let stderr_text = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    if !status.success() {
+        let _ = std::fs::remove_file(output_path);
+        return Err(format!("FFmpeg edited export failed: {}", stderr_text.trim()));
+    }
+    Ok(())
 }
 
 pub fn generate_thumbnail(video_path: &Path, thumb_path: &Path, duration_ms: i64) -> Result<(), String> {
@@ -343,6 +900,7 @@ pub struct ExportProgressUpdate {
     pub encoder: String,
 }
 
+#[cfg(test)]
 pub fn export_clip_with_progress<F>(
     input_path: &Path,
     output_path: &Path,
@@ -412,6 +970,7 @@ pub fn export_clip(
     .map(|_| ())
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn run_export_once_streaming<F>(
     input_path: &Path,
@@ -572,6 +1131,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::BlurRegion;
 
     #[test]
     fn parses_dshow_audio_devices_only() {
@@ -692,7 +1252,65 @@ mod tests {
         assert!(ass_out.exists());
         assert!(progress_hits >= 1);
 
+        let edited_out = temp_dir.join("edited_vertical.mp4");
+        let plan = ClipEditPlan {
+            keep_ranges: vec![
+                KeepRange {
+                    start_ms: 0,
+                    end_ms: 500,
+                },
+                KeepRange {
+                    start_ms: 600,
+                    end_ms: 1100,
+                },
+            ],
+            aspect_ratio: "9:16".to_string(),
+            crop_mode: "blur_bg".to_string(),
+            speed: 1.25,
+            voice_enhance: true,
+            blur_regions: vec![BlurRegion {
+                id: "blur1".to_string(),
+                x_pct: 10.0,
+                y_pct: 10.0,
+                w_pct: 40.0,
+                h_pct: 25.0,
+                start_ms: 0,
+                end_ms: 500,
+                strength: 8,
+            }],
+        };
+        export_clip_with_edits(
+            &src_mp4,
+            &edited_out,
+            &plan,
+            &probe,
+            Some(&ass_file),
+            800,
+            &test_cfg,
+            &cancel,
+            |_| {},
+        )
+        .expect("export with edits");
+        assert!(edited_out.exists());
+
+        let peaks = extract_waveform_peaks(&src_mp4, 40).expect("waveform");
+        assert_eq!(peaks.len(), 40);
+
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn parses_silencedetect_into_keep_ranges() {
+        let log = r#"
+[silencedetect @ 0x0] silence_start: 1.5
+[silencedetect @ 0x0] silence_end: 3.0 | silence_duration: 1.5
+"#;
+        let keeps = parse_silencedetect_to_keep_ranges(log, 6000, 100);
+        assert_eq!(keeps.len(), 2);
+        assert_eq!(keeps[0].start_ms, 0);
+        assert_eq!(keeps[0].end_ms, 1600);
+        assert_eq!(keeps[1].start_ms, 2900);
+        assert_eq!(keeps[1].end_ms, 6000);
     }
 
     #[test]

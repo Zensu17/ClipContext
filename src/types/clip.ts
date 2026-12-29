@@ -23,12 +23,49 @@ export interface ClipSummary {
   updated_at: string;
 }
 
+export interface KeepRange {
+  start_ms: number;
+  end_ms: number;
+}
+
+export interface BlurRegion {
+  id: string;
+  x_pct: number;
+  y_pct: number;
+  w_pct: number;
+  h_pct: number;
+  start_ms: number;
+  end_ms: number;
+  strength: number;
+}
+
+export type AspectRatioId = "original" | "16:9" | "9:16" | "1:1" | "4:5";
+
+export interface ClipEditPlan {
+  keep_ranges: KeepRange[];
+  aspect_ratio: AspectRatioId;
+  crop_mode: "blur_bg" | "crop_center";
+  speed: number;
+  voice_enhance: boolean;
+  blur_regions: BlurRegion[];
+}
+
+export const DEFAULT_EDIT_PLAN: ClipEditPlan = {
+  keep_ranges: [],
+  aspect_ratio: "original",
+  crop_mode: "blur_bg",
+  speed: 1.0,
+  voice_enhance: false,
+  blur_regions: [],
+};
+
 export interface ClipRecord extends ClipSummary {
   notes: string;
   file_path: string;
   markdown_path: string | null;
   transcript_text: string;
   transcript_segments: TranscriptSegment[];
+  edits?: ClipEditPlan;
 }
 
 export interface FfmpegStatus {

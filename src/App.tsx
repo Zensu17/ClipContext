@@ -10,6 +10,7 @@ import {
   autoSplitTranscript,
   cancelExport,
   deleteClip,
+  detectClipSilence,
   exportSubtitleFile,
   exportVideoClip,
   getAiContextText,
@@ -28,10 +29,12 @@ import {
   startRecording,
   stopRecording,
   transcribeClipLocal,
+  updateClipEdits,
   updateClipMeta,
 } from "./lib/tauri";
 import {
   DEFAULT_SUBTITLE_STYLE,
+  type ClipEditPlan,
   type ClipRecord,
   type ClipSummary,
   type EnvironmentStatus,
@@ -287,6 +290,25 @@ export function App() {
     }
   };
 
+  const handleSaveEdits = async (id: string, edits: ClipEditPlan) => {
+    setBusyAction(true);
+    try {
+      const updated = await updateClipEdits(id, edits);
+      setSelectedClip(updated);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleDetectSilence = async (id: string, noiseDb: number, minSilenceSec: number) => {
+    setBusyAction(true);
+    try {
+      return await detectClipSilence(id, noiseDb, minSilenceSec);
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
   const handleSaveTranscript = async (id: string, segments: TranscriptSegment[]) => {
     setBusyAction(true);
     try {
@@ -343,10 +365,11 @@ export function App() {
     endSec: number | null,
     burnSubtitles: boolean,
     style: SubtitleStyle,
+    edits: ClipEditPlan,
   ) => {
     setBusyAction(true);
     try {
-      return await exportVideoClip(id, startSec, endSec, burnSubtitles, style);
+      return await exportVideoClip(id, startSec, endSec, burnSubtitles, style, edits);
     } finally {
       setBusyAction(false);
     }
@@ -513,6 +536,8 @@ export function App() {
             busy={busyAction}
             onSubtitleStyleChange={setSubtitleStyle}
             onSaveMeta={handleSaveMeta}
+            onSaveEdits={handleSaveEdits}
+            onDetectSilence={handleDetectSilence}
             onSaveTranscript={handleSaveTranscript}
             onAutoSplit={handleAutoSplit}
             onImportSrt={handleImportSrt}

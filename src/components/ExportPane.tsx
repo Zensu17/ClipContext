@@ -6,6 +6,7 @@ import { formatDuration } from "../lib/format";
 import { getPresetMeta, SUBTITLE_ANIMATIONS } from "../lib/subtitlePresets";
 import { isTauriRuntime, pickSubtitleSavePath } from "../lib/tauri";
 import type {
+  ClipEditPlan,
   ClipRecord,
   EffectiveRuntimeConfig,
   ExportProgressEvent,
@@ -17,6 +18,7 @@ interface ExportPaneProps {
   clip: ClipRecord;
   effectiveConfig: EffectiveRuntimeConfig | null;
   subtitleStyle: SubtitleStyle;
+  edits: ClipEditPlan;
   startSec: number;
   endSec: number;
   busy: boolean;
@@ -27,6 +29,7 @@ interface ExportPaneProps {
     endSec: number | null,
     burnSubtitles: boolean,
     subtitleStyle: SubtitleStyle,
+    edits: ClipEditPlan,
   ) => Promise<string>;
   onCancelExport: () => Promise<void>;
   onExportSubtitle: (
@@ -42,6 +45,7 @@ export function ExportPane({
   clip,
   effectiveConfig,
   subtitleStyle,
+  edits,
   startSec,
   endSec,
   busy,
@@ -128,7 +132,14 @@ export function ExportPane({
     });
 
     try {
-      const outPath = await onExportVideo(clip.id, startSec, endSec, burnSubtitles, subtitleStyle);
+      const outPath = await onExportVideo(
+        clip.id,
+        startSec,
+        endSec,
+        burnSubtitles,
+        subtitleStyle,
+        edits,
+      );
       setExportOutput(outPath);
       toast.success("Video export completed.");
     } catch (err) {
@@ -202,6 +213,14 @@ export function ExportPane({
               {effectiveConfig.encoder} · {effectiveConfig.tier}
             </span>
           )}
+        </div>
+
+        <div className="flex flex-wrap gap-2 text-[11px] font-mono-readout" style={{ color: "var(--text-secondary)" }}>
+          <span>Parts: {Math.max(1, edits.keep_ranges.length)}</span>
+          <span>· Ratio: {edits.aspect_ratio}</span>
+          <span>· Speed: {edits.speed}x</span>
+          {edits.voice_enhance && <span>· Voice Polish ON</span>}
+          {edits.blur_regions.length > 0 && <span>· Blurs: {edits.blur_regions.length}</span>}
         </div>
 
         <div className="flex flex-wrap items-end gap-3">

@@ -1,4 +1,4 @@
-use crate::db::{ClipRecord, TranscriptSegment, WordTimestamp};
+use crate::db::{ClipRecord, KeepRange, TranscriptSegment, WordTimestamp};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -531,20 +531,157 @@ fn escape_ass_word(word: &str, uppercase: bool) -> String {
     }
 }
 
+pub fn remap_time_ms(ts_ms: u64, keep_ranges: &[KeepRange], speed: f64) -> Option<u64> {
+    let safe_speed = speed.clamp(0.5, 4.0);
+    if keep_ranges.is_empty() {
+        return Some((ts_ms as f64 / safe_speed).round() as u64);
+    }
+    let mut output_cursor = 0u64;
+    for range in keep_ranges {
+        if range.end_ms <= range.start_ms {
+            continue;
+        }
+        if ts_ms >= range.start_ms && ts_ms <= range.end_ms {
+            let local = ts_ms - range.start_ms;
+            return Some(((output_cursor + local) as f64 / safe_speed).round() as u64);
+        }
+        output_cursor += range.end_ms - range.start_ms;
+    }
+    None
+}
+
+// Clip and shift transcript segments + word timestamps across multi-cut keep_ranges and speed changes.
+pub fn remap_segments_for_edits(
+    segments: &[TranscriptSegment],
+    keep_ranges: &[KeepRange],
+    speed: f64,
+) -> Vec<TranscriptSegment> {
+    let safe_speed = speed.clamp(0.5, 4.0);
+    if keep_ranges.is_empty() {
+        return segments
+            .iter()
+            .map(|seg| TranscriptSegment {
+                start_ms: (seg.start_ms as f64 / safe_speed).round() as u64,
+                end_ms: (seg.end_ms as f64 / safe_speed).round() as u64,
+                text: seg.text.clone(),
+                words: seg
+                    .words
+                    .iter()
+                    .map(|w| WordTimestamp {
+                        start_ms: (w.start_ms as f64 / safe_speed).round() as u64,
+                        end_ms: (w.end_ms as f64 / safe_speed).round() as u64,
+                        word: w.word.clone(),
+                    })
+                    .collect(),
+            })
+            .collect();
+    }
+
+    let mut out = Vec::new();
+    let mut output_cursor = 0u64;
+
+    for range in keep_ranges {
+        if range.end_ms <= range.start_ms {
+            continue;
+        }
+        let range_dur = range.end_ms - range.start_ms;
+
+        for seg in segments {
+            let overlap_start = seg.start_ms.max(range.start_ms);
+            let overlap_end = seg.end_ms.min(range.end_ms);
+            if overlap_end <= overlap_start {
+                continue;
+            }
+            let words_src = resolve_segment_words(seg);
+            let clipped_words: Vec<WordTimestamp> = words_src
+                .into_iter()
+                .filter_map(|w| {
+                    let ws = w.start_ms.max(range.start_ms);
+                    let we = w.end_ms.min(range.end_ms);
+                    if we <= ws {
+                        return None;
+                    }
+                    Some(WordTimestamp {
+                        start_ms: (((output_cursor + (ws - range.start_ms)) as f64) / safe_speed)
+                            .round() as u64,
+                        end_ms: (((output_cursor + (we - range.start_ms)) as f64) / safe_speed)
+                            .round() as u64,
+                        word: w.word,
+                    })
+                })
+                .collect();
+
+            let text = if !clipped_words.is_empty() {
+                clipped_words
+                    .iter()
+                    .map(|w| w.word.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            } else {
+                seg.text.clone()
+            };
+            if text.trim().is_empty() {
+                continue;
+            }
+
+            let out_start =
+                (((output_cursor + (overlap_start - range.start_ms)) as f64) / safe_speed).round()
+                    as u64;
+            let out_end = (((output_cursor + (overlap_end - range.start_ms)) as f64) / safe_speed)
+                .round() as u64;
+
+            out.push(TranscriptSegment {
+                start_ms: out_start,
+                end_ms: out_end.max(out_start + 100),
+                text,
+                words: clipped_words,
+            });
+        }
+        output_cursor += range_dur;
+    }
+
+    out
+}
+
 pub fn format_ass(segments: &[TranscriptSegment], style: &SubtitleStyle) -> String {
+    format_ass_for_resolution(segments, style, 1920, 1080)
+}
+
+pub fn format_ass_for_resolution(
+    segments: &[TranscriptSegment],
+    style: &SubtitleStyle,
+    play_res_x: u32,
+    play_res_y: u32,
+) -> String {
     let spec = preset_spec(style.preset.as_str());
-    let max_line = style.max_chars_per_line.clamp(22, 64);
-    let alignment = if style.position == "top" { 8 } else { 2 };
-    let margin_v = match style.position.as_str() {
-        "top" => style.margin_v.clamp(24, 220),
-        "lower_third" => (style.margin_v + 56).clamp(80, 260),
-        _ => style.margin_v.clamp(24, 220),
+    let res_x = play_res_x.max(320);
+    let res_y = play_res_y.max(240);
+    let is_vertical = res_y > res_x;
+    let max_line = if is_vertical {
+        style.max_chars_per_line.clamp(18, 30)
+    } else {
+        style.max_chars_per_line.clamp(22, 64)
     };
-    let font_size = match style.font_size.as_str() {
+    let alignment = if style.position == "top" { 8 } else { 2 };
+    let scale_y = res_y as f32 / 1080.0;
+    let base_margin_v = ((style.margin_v as f32) * scale_y).round() as u32;
+    let margin_v = match style.position.as_str() {
+        "top" => base_margin_v.clamp(24, (res_y / 3).max(40)),
+        "lower_third" => (base_margin_v + (56.0 * scale_y).round() as u32).clamp(64, res_y / 2),
+        _ => base_margin_v.clamp(24, (res_y / 3).max(40)),
+    };
+    let font_size_base = match style.font_size.as_str() {
         "sm" => spec.base_sm,
         "lg" => spec.base_lg,
         _ => spec.base_md,
     };
+    let font_size = ((font_size_base as f32) * (if is_vertical { 1.15 } else { 1.0 }) * scale_y.max(0.65)).round() as u32;
+    let margin_h = if is_vertical {
+        (res_x / 12).max(48)
+    } else {
+        ((spec.margin_h as f32) * (res_x as f32 / 1920.0)).round() as u32
+    };
+    let center_x = (res_x / 2) as i32;
     let font_family = if style.font_family.trim().is_empty() {
         spec.font_family
     } else {
@@ -575,8 +712,8 @@ pub fn format_ass(segments: &[TranscriptSegment], style: &SubtitleStyle) -> Stri
     let mut out = format!(
         "[Script Info]\n\
          ScriptType: v4.00+\n\
-         PlayResX: 1920\n\
-         PlayResY: 1080\n\
+         PlayResX: {}\n\
+         PlayResY: {}\n\
          ScaledBorderAndShadow: yes\n\
          WrapStyle: 2\n\n\
          [V4+ Styles]\n\
@@ -584,6 +721,8 @@ pub fn format_ass(segments: &[TranscriptSegment], style: &SubtitleStyle) -> Stri
          Style: Default,{},{},{},{},{},{},{},0,0,0,100,100,0,0,{},{},{},{},{},{},{},1\n\n\
          [Events]\n\
          Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        res_x,
+        res_y,
         font_family,
         font_size,
         style_primary,
@@ -595,8 +734,8 @@ pub fn format_ass(segments: &[TranscriptSegment], style: &SubtitleStyle) -> Stri
         spec.outline,
         spec.shadow,
         alignment,
-        spec.margin_h,
-        spec.margin_h,
+        margin_h,
+        margin_h,
         margin_v
     );
 
@@ -635,14 +774,16 @@ pub fn format_ass(segments: &[TranscriptSegment], style: &SubtitleStyle) -> Stri
                     let target = margin_v as i32;
                     (target - 26, target)
                 } else {
-                    let target = 1080i32 - margin_v as i32;
+                    let target = res_y as i32 - margin_v as i32;
                     (target + 26, target)
                 };
                 out.push_str(&format!(
-                    "Dialogue: 0,{},{},Default,,0,0,0,,{{\\fad(150,120)\\move(960,{},960,{},0,180)}}{}\n",
+                    "Dialogue: 0,{},{},Default,,0,0,0,,{{\\fad(150,120)\\move({},{},{},{},0,180)}}{}\n",
                     format_ass_timestamp(seg_start),
                     format_ass_timestamp(seg_end),
+                    center_x,
                     y_from,
+                    center_x,
                     y_to,
                     text
                 ));
@@ -901,6 +1042,7 @@ mod tests {
             transcript_text: "Repro steps start here".to_string(),
             transcript_segments: segs,
             transcript_status: "manual".to_string(),
+            edits: crate::db::ClipEditPlan::default(),
             created_at: "2026-12-29T14:00:00Z".to_string(),
             updated_at: "2026-12-29T14:00:00Z".to_string(),
         };
@@ -1005,5 +1147,43 @@ mod tests {
 
         let vtt = format_vtt(&segs, 42);
         assert!(vtt.starts_with("WEBVTT\n\n"));
+    }
+
+    #[test]
+    fn remaps_segments_across_cuts_and_speed() {
+        let segs = vec![
+            TranscriptSegment {
+                start_ms: 0,
+                end_ms: 2000,
+                text: "First part".to_string(),
+                words: Vec::new(),
+            },
+            TranscriptSegment {
+                start_ms: 3000,
+                end_ms: 5000,
+                text: "Second kept part".to_string(),
+                words: Vec::new(),
+            },
+        ];
+        let keep = vec![
+            KeepRange {
+                start_ms: 0,
+                end_ms: 1000,
+            },
+            KeepRange {
+                start_ms: 3000,
+                end_ms: 5000,
+            },
+        ];
+        let mapped = remap_segments_for_edits(&segs, &keep, 2.0);
+        assert_eq!(mapped.len(), 2);
+        assert_eq!(mapped[0].start_ms, 0);
+        assert_eq!(mapped[0].end_ms, 500);
+        assert_eq!(mapped[1].start_ms, 500);
+        assert_eq!(mapped[1].end_ms, 1500);
+
+        let vert_ass = format_ass_for_resolution(&mapped, &SubtitleStyle::default(), 1080, 1920);
+        assert!(vert_ass.contains("PlayResX: 1080"));
+        assert!(vert_ass.contains("PlayResY: 1920"));
     }
 }

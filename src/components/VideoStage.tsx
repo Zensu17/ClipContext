@@ -1,13 +1,17 @@
-import { Eye, EyeOff, GripHorizontal, RotateCcw, Scissors } from "lucide-react";
+import { Eye, EyeOff, GripHorizontal, ShieldAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { formatDuration, formatTimestamp } from "../lib/format";
 import {
   getPresetMeta,
   resolveSegmentWords,
   splitBalancedWordLines,
 } from "../lib/subtitlePresets";
-import type { SubtitleStyle, TranscriptSegment } from "../types/clip";
+import type {
+  BlurRegion,
+  ClipEditPlan,
+  SubtitleStyle,
+  TranscriptSegment,
+} from "../types/clip";
 
 interface VideoStageProps {
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -16,12 +20,13 @@ interface VideoStageProps {
   currentTimeMs: number;
   segments: TranscriptSegment[];
   subtitleStyle: SubtitleStyle;
+  edits: ClipEditPlan;
+  drawingBlur: boolean;
   replayNonce: number;
-  startSec: number;
-  endSec: number;
   onTimeUpdateMs: (ms: number) => void;
-  onTrimChange: (startSec: number, endSec: number) => void;
   onMarginVChange: (marginV: number) => void;
+  onAddBlurRegion: (region: BlurRegion) => void;
+  onFinishDrawingBlur: () => void;
 }
 
 const SAMPLE_PREVIEW_SEG: TranscriptSegment = {
@@ -37,23 +42,34 @@ export function VideoStage({
   currentTimeMs,
   segments,
   subtitleStyle,
+  edits,
+  drawingBlur,
   replayNonce,
-  startSec,
-  endSec,
   onTimeUpdateMs,
-  onTrimChange,
   onMarginVChange,
+  onAddBlurRegion,
+  onFinishDrawingBlur,
 }: VideoStageProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [previewEnabled, setPreviewEnabled] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
   const [replayTimeMs, setReplayTimeMs] = useState<number | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const dragStartRef = useRef<{ y: number; marginV: number } | null>(null);
+  const [draggingSub, setDraggingSub] = useState(false);
+  const dragSubRef = useRef<{ y: number; marginV: number } | null>(null);
 
-  const totalSec = Math.max(0.1, durationMs / 1000);
+  const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
+  const [drawRect, setDrawRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
+    null,
+  );
 
-  // Smooth 60fps playhead loop only while video is playing so idle low-end laptops stay cool.
+  // Sync preview video playback speed with edit plan.
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.playbackRate = Math.max(0.5, Math.min(4, edits.speed || 1));
+    }
+  }, [edits.speed, videoRef]);
+
+  // Smooth 60fps playhead loop only while video is playing.
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
@@ -68,7 +84,6 @@ export function VideoStage({
     return () => window.cancelAnimationFrame(rafId);
   }, [isPlaying, onTimeUpdateMs, videoRef]);
 
-  // Brief synthetic playback loop whenever the user clicks Replay Preview or changes preset/animation.
   useEffect(() => {
     if (replayNonce <= 0 || isPlaying) return;
     const targetSeg =
@@ -186,42 +201,76 @@ export function VideoStage({
     }
   }, [subtitleStyle.animation, subtitleStyle.position]);
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleSubPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (drawingBlur) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    setDragging(true);
-    dragStartRef.current = { y: e.clientY, marginV: subtitleStyle.margin_v };
+    setDraggingSub(true);
+    dragSubRef.current = { y: e.clientY, marginV: subtitleStyle.margin_v };
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging || !dragStartRef.current || !stageRef.current) return;
+  const handleSubPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!draggingSub || !dragSubRef.current || !stageRef.current) return;
     const stageHeight = Math.max(120, stageRef.current.getBoundingClientRect().height);
-    const deltaPx = e.clientY - dragStartRef.current.y;
+    const deltaPx = e.clientY - dragSubRef.current.y;
     const delta1080 = (deltaPx / stageHeight) * 1080;
     const nextMargin =
       subtitleStyle.position === "top"
-        ? dragStartRef.current.marginV + delta1080
-        : dragStartRef.current.marginV - delta1080;
+        ? dragSubRef.current.marginV + delta1080
+        : dragSubRef.current.marginV - delta1080;
     onMarginVChange(Math.round(Math.max(24, Math.min(220, nextMargin))));
   };
 
-  const handlePointerUp = () => {
-    setDragging(false);
-    dragStartRef.current = null;
+  const handleSubPointerUp = () => {
+    setDraggingSub(false);
+    dragSubRef.current = null;
   };
 
-  const trimStartPct = Math.max(0, Math.min(100, (startSec / totalSec) * 100));
-  const trimEndPct = Math.max(trimStartPct, Math.min(100, (endSec / totalSec) * 100));
-  const playheadPct = Math.max(0, Math.min(100, (currentTimeMs / Math.max(100, durationMs)) * 100));
-
-  const setInAtPlayhead = () => {
-    const next = Math.min(currentTimeMs / 1000, Math.max(0, endSec - 0.5));
-    onTrimChange(Number(next.toFixed(1)), endSec);
+  const getPctPoint = (clientX: number, clientY: number) => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 0, y: 0 };
+    return {
+      x: Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100)),
+      y: Math.max(0, Math.min(100, ((clientY - rect.top) / rect.height) * 100)),
+    };
   };
 
-  const setOutAtPlayhead = () => {
-    const next = Math.max(currentTimeMs / 1000, Math.min(totalSec, startSec + 0.5));
-    onTrimChange(startSec, Number(next.toFixed(1)));
+  const handleDrawDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!drawingBlur) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const p = getPctPoint(e.clientX, e.clientY);
+    setDrawStart(p);
+    setDrawRect({ x: p.x, y: p.y, w: 0, h: 0 });
+  };
+
+  const handleDrawMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!drawingBlur || !drawStart) return;
+    const p = getPctPoint(e.clientX, e.clientY);
+    setDrawRect({
+      x: Math.min(drawStart.x, p.x),
+      y: Math.min(drawStart.y, p.y),
+      w: Math.abs(p.x - drawStart.x),
+      h: Math.abs(p.y - drawStart.y),
+    });
+  };
+
+  const handleDrawUp = () => {
+    if (drawingBlur && drawRect && drawRect.w >= 3 && drawRect.h >= 3) {
+      onAddBlurRegion({
+        id: `blur-${Date.now()}`,
+        x_pct: Number(drawRect.x.toFixed(1)),
+        y_pct: Number(drawRect.y.toFixed(1)),
+        w_pct: Number(drawRect.w.toFixed(1)),
+        h_pct: Number(drawRect.h.toFixed(1)),
+        start_ms: Math.max(0, currentTimeMs),
+        end_ms: Math.max(currentTimeMs + 1000, durationMs),
+        strength: 12,
+      });
+    }
+    setDrawStart(null);
+    setDrawRect(null);
+    onFinishDrawingBlur();
   };
 
   const activeWordKey = (startMs: number, endMs: number) => {
@@ -230,21 +279,60 @@ export function VideoStage({
     return "past";
   };
 
+  const activeBlurs = edits.blur_regions.filter(
+    (b) => currentTimeMs >= b.start_ms && currentTimeMs <= b.end_ms,
+  );
+
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2" style={{ color: "var(--text-secondary)" }}>
+          {edits.aspect_ratio !== "original" && (
+            <span className="font-mono-readout rounded border px-1.5 py-0.5 text-[11px]" style={{ borderColor: "var(--border-subtle)" }}>
+              Frame: {edits.aspect_ratio} ({edits.crop_mode === "crop_center" ? "crop" : "blur bg"})
+            </span>
+          )}
+          {edits.speed !== 1 && (
+            <span className="font-mono-readout rounded border px-1.5 py-0.5 text-[11px]" style={{ borderColor: "var(--border-subtle)" }}>
+              {edits.speed}x
+            </span>
+          )}
+          {drawingBlur && (
+            <span className="flex items-center gap-1 font-medium" style={{ color: "var(--accent)" }}>
+              <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+              Drag on video to draw a privacy blur box
+            </span>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setPreviewEnabled((v) => !v)}
+          aria-pressed={previewEnabled}
+          className="control-surface flex min-h-[28px] items-center gap-1 px-2.5 text-xs"
+        >
+          {previewEnabled ? (
+            <Eye className="h-3 w-3" aria-hidden="true" />
+          ) : (
+            <EyeOff className="h-3 w-3" aria-hidden="true" />
+          )}
+          {previewEnabled ? "Hide Captions" : "Show Captions"}
+        </button>
+      </div>
+
       <div
         ref={stageRef}
         className="relative aspect-video w-full overflow-hidden rounded-[12px] border"
         style={{
           backgroundColor: "var(--bg-stage)",
-          borderColor: "var(--border-subtle)",
+          borderColor: drawingBlur ? "var(--accent)" : "var(--border-subtle)",
         }}
       >
         {videoUrl ? (
           <video
             ref={videoRef}
             src={videoUrl}
-            controls
+            controls={!drawingBlur}
             className="h-full w-full"
             width={1280}
             height={720}
@@ -269,24 +357,64 @@ export function VideoStage({
           </div>
         )}
 
+        {/* Active privacy blur previews */}
+        {activeBlurs.map((b) => (
+          <div
+            key={b.id}
+            aria-hidden="true"
+            className="pointer-events-none absolute rounded border border-amber-400/80"
+            style={{
+              left: `${b.x_pct}%`,
+              top: `${b.y_pct}%`,
+              width: `${b.w_pct}%`,
+              height: `${b.h_pct}%`,
+              backdropFilter: "blur(10px)",
+              backgroundColor: "rgba(20,20,20,0.22)",
+            }}
+          />
+        ))}
+
+        {/* Interactive draw overlay */}
+        {drawingBlur && (
+          <div
+            onPointerDown={handleDrawDown}
+            onPointerMove={handleDrawMove}
+            onPointerUp={handleDrawUp}
+            onPointerCancel={handleDrawUp}
+            className="absolute inset-0 z-20 cursor-crosshair bg-black/15"
+          >
+            {drawRect && (
+              <div
+                className="pointer-events-none absolute rounded border-2 border-dashed"
+                style={{
+                  left: `${drawRect.x}%`,
+                  top: `${drawRect.y}%`,
+                  width: `${drawRect.w}%`,
+                  height: `${drawRect.h}%`,
+                  borderColor: "var(--accent)",
+                  backgroundColor: "rgba(230,90,43,0.18)",
+                }}
+              />
+            )}
+          </div>
+        )}
+
         <AnimatePresence mode="wait">
-          {activeSegment && wordLines.length > 0 && (
+          {activeSegment && wordLines.length > 0 && !drawingBlur && (
             <motion.div
               key={`${activeSegment.start_ms}-${subtitleStyle.animation}-${replayNonce}`}
               {...motionProps}
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerCancel={handlePointerUp}
+              onPointerDown={handleSubPointerDown}
+              onPointerMove={handleSubPointerMove}
+              onPointerUp={handleSubPointerUp}
+              onPointerCancel={handleSubPointerUp}
               title="Drag vertically to reposition subtitle"
-              className="absolute inset-x-0 flex cursor-grab justify-center px-[7%] select-none active:cursor-grabbing"
+              className="absolute inset-x-0 z-10 flex cursor-grab justify-center px-[7%] select-none active:cursor-grabbing"
               style={overlayPositionStyle}
             >
               <div className="relative text-center leading-snug" style={boxStyle}>
-                {dragging && (
-                  <span
-                    className="absolute -top-5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded bg-black/80 px-1.5 py-0.5 font-mono-readout text-[10px] text-white"
-                  >
+                {draggingSub && (
+                  <span className="absolute -top-5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded bg-black/80 px-1.5 py-0.5 font-mono-readout text-[10px] text-white">
                     <GripHorizontal className="h-3 w-3" aria-hidden="true" />
                     {subtitleStyle.margin_v}px
                   </span>
@@ -332,80 +460,6 @@ export function VideoStage({
             </motion.div>
           )}
         </AnimatePresence>
-      </div>
-
-      <div className="studio-card space-y-2.5 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-medium">
-            <Scissors className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
-            <span>Trim Range</span>
-            <span className="font-mono-readout" style={{ color: "var(--text-secondary)" }}>
-              {formatTimestamp(startSec * 1000)} to {formatTimestamp(endSec * 1000)} (
-              {formatDuration(Math.max(0, (endSec - startSec) * 1000))})
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={setInAtPlayhead}
-              className="control-surface min-h-[30px] px-2.5 text-xs"
-            >
-              Set In
-            </button>
-            <button
-              type="button"
-              onClick={setOutAtPlayhead}
-              className="control-surface min-h-[30px] px-2.5 text-xs"
-            >
-              Set Out
-            </button>
-            <button
-              type="button"
-              onClick={() => onTrimChange(0, Number(totalSec.toFixed(1)))}
-              className="control-surface flex min-h-[30px] items-center gap-1 px-2.5 text-xs"
-            >
-              <RotateCcw className="h-3 w-3" aria-hidden="true" />
-              Reset
-            </button>
-            <button
-              type="button"
-              onClick={() => setPreviewEnabled((v) => !v)}
-              aria-pressed={previewEnabled}
-              className="control-surface flex min-h-[30px] items-center gap-1 px-2.5 text-xs"
-            >
-              {previewEnabled ? (
-                <Eye className="h-3 w-3" aria-hidden="true" />
-              ) : (
-                <EyeOff className="h-3 w-3" aria-hidden="true" />
-              )}
-              {previewEnabled ? "Hide Preview" : "Show Preview"}
-            </button>
-          </div>
-        </div>
-
-        <div
-          className="relative h-2.5 w-full overflow-hidden rounded-full"
-          style={{ backgroundColor: "var(--bg-elevated)" }}
-        >
-          <div
-            className="absolute inset-y-0 rounded-full"
-            style={{
-              left: `${trimStartPct}%`,
-              width: `${Math.max(0.5, trimEndPct - trimStartPct)}%`,
-              backgroundColor: "var(--accent-soft)",
-              borderLeft: "2px solid var(--accent)",
-              borderRight: "2px solid var(--accent)",
-            }}
-          />
-          <div
-            className="absolute inset-y-0 w-0.5"
-            style={{
-              left: `${playheadPct}%`,
-              backgroundColor: "var(--text-primary)",
-            }}
-          />
-        </div>
       </div>
     </div>
   );

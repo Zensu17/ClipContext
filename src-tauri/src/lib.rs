@@ -5,15 +5,15 @@ mod hardware;
 mod paths;
 mod transcribe;
 
-use db::{ClipRecord, ClipSummary, Database, NewClipInput, TranscriptSegment};
+use db::{ClipEditPlan, ClipRecord, ClipSummary, Database, KeepRange, NewClipInput, TranscriptSegment};
 use export::{
-    chunk_segments_for_captions, format_ai_context, format_ass, format_srt_wrapped, format_vtt,
-    write_markdown_file, SubtitleStyle,
+    chunk_segments_for_captions, format_ai_context, format_ass, format_ass_for_resolution,
+    format_srt_wrapped, format_vtt, remap_segments_for_edits, write_markdown_file, SubtitleStyle,
 };
 use ffmpeg::{
-    check_ffmpeg, export_clip_with_progress, generate_thumbnail, list_audio_devices, probe_media,
-    start_recording as spawn_recording, stop_recording as finish_recording, FfmpegStatus,
-    RecordingSession,
+    check_ffmpeg, detect_speech_keep_ranges, export_clip_with_edits, extract_waveform_peaks,
+    generate_thumbnail, list_audio_devices, probe_media, start_recording as spawn_recording,
+    stop_recording as finish_recording, target_dimensions, FfmpegStatus, RecordingSession,
 };
 use hardware::{
     detect_hardware_profile, resolve_runtime_config, EffectiveRuntimeConfig, HardwareProfile,
@@ -630,12 +630,67 @@ fn make_clip_slug(title: &str) -> String {
 }
 
 #[tauri::command]
+fn update_clip_edits(
+    id: String,
+    edits: ClipEditPlan,
+    state: State<'_, AppState>,
+) -> Result<ClipRecord, String> {
+    state.db.update_clip_edits(&id, &edits)
+}
+
+#[tauri::command]
+async fn get_clip_waveform(
+    id: String,
+    num_bins: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<Vec<f32>, String> {
+    let clip = state
+        .db
+        .get_clip(&id)?
+        .ok_or_else(|| format!("Clip not found: {}", id))?;
+    let video_path = PathBuf::from(&clip.file_path);
+    if !video_path.exists() {
+        return Err(format!("Source video file missing: {}", clip.file_path));
+    }
+    let bins = num_bins.unwrap_or(240);
+    tauri::async_runtime::spawn_blocking(move || extract_waveform_peaks(&video_path, bins))
+        .await
+        .map_err(|e| format!("Waveform task failed: {}", e))?
+}
+
+#[tauri::command]
+async fn detect_clip_silence(
+    id: String,
+    noise_db: Option<f64>,
+    min_silence_sec: Option<f64>,
+    state: State<'_, AppState>,
+) -> Result<Vec<KeepRange>, String> {
+    let clip = state
+        .db
+        .get_clip(&id)?
+        .ok_or_else(|| format!("Clip not found: {}", id))?;
+    let video_path = PathBuf::from(&clip.file_path);
+    if !video_path.exists() {
+        return Err(format!("Source video file missing: {}", clip.file_path));
+    }
+    let total_ms = clip.duration_ms.max(0) as u64;
+    let db = noise_db.unwrap_or(-32.0);
+    let min_sec = min_silence_sec.unwrap_or(0.8);
+    tauri::async_runtime::spawn_blocking(move || {
+        detect_speech_keep_ranges(&video_path, total_ms, db, min_sec)
+    })
+    .await
+    .map_err(|e| format!("Silence detection task failed: {}", e))?
+}
+
+#[tauri::command]
 async fn export_video_clip(
     id: String,
     start_sec: f64,
     end_sec: Option<f64>,
     burn_subtitles: bool,
     subtitle_style: Option<SubtitleStyle>,
+    edits: Option<ClipEditPlan>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -648,6 +703,43 @@ async fn export_video_clip(
         return Err(format!("Source video file missing: {}", clip.file_path));
     }
 
+    let config = resolve_effective_config(&state).await?.effective;
+    let input_for_probe = input.clone();
+    let probe = tauri::async_runtime::spawn_blocking(move || probe_media(&input_for_probe))
+        .await
+        .map_err(|e| format!("Probe task failed: {}", e))??;
+
+    let mut plan = edits.unwrap_or_else(|| clip.edits.clone());
+    if plan.keep_ranges.is_empty() {
+        let clip_dur_ms = probe.duration_ms.max(100) as u64;
+        let s_ms = (start_sec.max(0.0) * 1000.0).round() as u64;
+        let e_ms = match end_sec {
+            Some(end) if end > start_sec => ((end * 1000.0).round() as u64).min(clip_dur_ms),
+            _ => clip_dur_ms,
+        };
+        if e_ms > s_ms {
+            plan.keep_ranges = vec![KeepRange {
+                start_ms: s_ms,
+                end_ms: e_ms,
+            }];
+        }
+    }
+
+    let speed = plan.speed.clamp(0.5, 4.0);
+    let kept_ms: u64 = plan
+        .keep_ranges
+        .iter()
+        .map(|r| r.end_ms.saturating_sub(r.start_ms))
+        .sum();
+    let total_ms = ((kept_ms as f64) / speed).round() as u64;
+
+    let (target_w, target_h) = target_dimensions(
+        &plan.aspect_ratio,
+        probe.width,
+        probe.height,
+        config.tier == "eco",
+    );
+
     let slug = make_clip_slug(&clip.title);
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     let output_path = state
@@ -659,49 +751,22 @@ async fn export_video_clip(
         if clip.transcript_segments.is_empty() {
             return Err("Cannot burn subtitles: clip has no transcript segments.".to_string());
         }
-        let offset_ms = (start_sec.max(0.0) * 1000.0).round() as u64;
-        let shifted: Vec<TranscriptSegment> = clip
-            .transcript_segments
-            .iter()
-            .filter_map(|s| {
-                if s.end_ms <= offset_ms {
-                    return None;
-                }
-                Some(TranscriptSegment {
-                    start_ms: s.start_ms.saturating_sub(offset_ms),
-                    end_ms: s.end_ms.saturating_sub(offset_ms),
-                    text: s.text.clone(),
-                    words: s
-                        .words
-                        .iter()
-                        .filter_map(|w| {
-                            if w.end_ms <= offset_ms {
-                                None
-                            } else {
-                                Some(db::WordTimestamp {
-                                    start_ms: w.start_ms.saturating_sub(offset_ms),
-                                    end_ms: w.end_ms.saturating_sub(offset_ms),
-                                    word: w.word.clone(),
-                                })
-                            }
-                        })
-                        .collect(),
-                })
-            })
-            .collect();
+        let remapped = remap_segments_for_edits(&clip.transcript_segments, &plan.keep_ranges, speed);
         let ass_file = state
             .paths
             .exports_dir
             .join(format!("temp_{}.ass", uuid::Uuid::new_v4()));
         let style = subtitle_style.unwrap_or_default();
-        std::fs::write(&ass_file, format_ass(&shifted, &style))
-            .map_err(|e| format!("Failed to write temporary ASS subtitle file: {}", e))?;
+        std::fs::write(
+            &ass_file,
+            format_ass_for_resolution(&remapped, &style, target_w, target_h),
+        )
+        .map_err(|e| format!("Failed to write temporary ASS subtitle file: {}", e))?;
         Some(ass_file)
     } else {
         None
     };
 
-    let config = resolve_effective_config(&state).await?.effective;
     let cancel_flag = Arc::new(AtomicBool::new(false));
     {
         let mut guard = state
@@ -710,11 +775,6 @@ async fn export_video_clip(
             .map_err(|_| "Export cancel lock poisoned".to_string())?;
         *guard = Some(cancel_flag.clone());
     }
-
-    let total_ms = match end_sec {
-        Some(end) if end > start_sec => ((end - start_sec.max(0.0)) * 1000.0).round() as u64,
-        _ => (clip.duration_ms.max(0) as u64).saturating_sub((start_sec.max(0.0) * 1000.0).round() as u64),
-    };
 
     let _ = app.emit(
         "export-progress",
@@ -733,11 +793,11 @@ async fn export_video_clip(
     let clip_id_evt = id.clone();
     let app_for_worker = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let res = export_clip_with_progress(
+        let res = export_clip_with_edits(
             &input,
             &output_for_worker,
-            start_sec.max(0.0),
-            end_sec,
+            &plan,
+            &probe,
             temp_ass.as_deref(),
             total_ms,
             &config,
@@ -867,6 +927,9 @@ pub fn run() {
             stop_recording,
             import_video,
             update_clip_meta,
+            update_clip_edits,
+            get_clip_waveform,
+            detect_clip_silence,
             save_transcript,
             auto_split_transcript,
             import_srt,
