@@ -122,7 +122,7 @@ server.tool(
 
 server.tool(
   "get_clip_edit_state",
-  "Return the current video edit plan (keep_ranges, aspect_ratio, fit_mode, speed, voice_enhance, blur_regions) for a clip.",
+  "Return the current video edit plan (keep_ranges, aspect_ratio, crop_mode, speed, voice_enhance, blur_regions) for a clip.",
   {
     clip_id: z.string().min(1),
   },
@@ -232,7 +232,7 @@ server.tool(
 
 server.tool(
   "set_video_edits",
-  "Update a clip's non-destructive video edit plan (multi-cut keep_ranges, aspect_ratio, fit_mode, speed, voice_enhance, blur_regions).",
+  "Update a clip's non-destructive video edit plan (multi-cut keep_ranges, aspect_ratio, crop_mode, speed, voice_enhance, blur_regions).",
   {
     clip_id: z.string().min(1),
     keep_ranges: z
@@ -244,19 +244,19 @@ server.tool(
       )
       .optional(),
     aspect_ratio: z.enum(["original", "16:9", "9:16", "1:1", "4:5"]).optional(),
-    fit_mode: z.enum(["blur_bg", "crop_center"]).optional(),
+    crop_mode: z.enum(["blur_bg", "crop_center"]).optional(),
     speed: z.number().min(0.5).max(3.0).optional(),
     voice_enhance: z.boolean().optional(),
     blur_regions: z
       .array(
         z.object({
           id: z.string().min(1),
+          x_pct: z.number().min(0).max(100),
+          y_pct: z.number().min(0).max(100),
+          w_pct: z.number().min(1).max(100),
+          h_pct: z.number().min(1).max(100),
           start_ms: z.number().int().min(0),
           end_ms: z.number().int().min(100),
-          x: z.number().min(0).max(1),
-          y: z.number().min(0).max(1),
-          w: z.number().min(0.01).max(1),
-          h: z.number().min(0.01).max(1),
           strength: z.number().int().min(4).max(60),
         }),
       )

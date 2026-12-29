@@ -140,13 +140,28 @@ describe("ClipContext MCP v2 database & helpers", () => {
 
         const edited = updateClipEdits(db, "clip-alpha", {
           aspect_ratio: "9:16",
+          crop_mode: "crop_center",
           speed: 1.25,
           voice_enhance: true,
+          blur_regions: [
+            {
+              id: "b1",
+              x_pct: 10,
+              y_pct: 20,
+              w_pct: 30,
+              h_pct: 15,
+              start_ms: 0,
+              end_ms: 2000,
+              strength: 12,
+            },
+          ],
         });
         assert.ok(edited);
         assert.equal(edited.edits.aspect_ratio, "9:16");
+        assert.equal(edited.edits.crop_mode, "crop_center");
         assert.equal(edited.edits.speed, 1.25);
         assert.equal(edited.edits.voice_enhance, true);
+        assert.equal(edited.edits.blur_regions[0].w_pct, 30);
 
         const srt = formatSubtitleFile(edited.transcript_segments, "srt");
         assert.match(srt, /00:00:00,000 --> 00:00:02,000/);
