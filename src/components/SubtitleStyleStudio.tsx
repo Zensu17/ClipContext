@@ -23,7 +23,7 @@ export function SubtitleStyleStudio({
   onChange,
   onReplayPreview,
 }: SubtitleStyleStudioProps) {
-  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [customizeOpen, setCustomizeOpen] = useState(true);
 
   return (
     <section aria-label="Subtitle style and animation studio" className="studio-card space-y-4 p-4">
@@ -65,7 +65,7 @@ export function SubtitleStyleStudio({
       <div
         role="group"
         aria-label="Subtitle presets"
-        className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5"
+        className="grid grid-cols-2 gap-2"
       >
         {SUBTITLE_PRESETS.map((preset) => {
           const active = style.preset === preset.id;
@@ -104,7 +104,7 @@ export function SubtitleStyleStudio({
                 >
                   Halo{" "}
                   <span style={{ color: preset.highlightColor }}>
-                    dunia
+                    World
                   </span>
                 </span>
               </div>
@@ -157,7 +157,7 @@ export function SubtitleStyleStudio({
             className="space-y-4 border-t pt-4"
             style={{ borderColor: "var(--border-subtle)" }}
           >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label htmlFor="sub-font" className="mb-1 block text-xs" style={{ color: "var(--text-secondary)" }}>
                   Font family
@@ -223,7 +223,7 @@ export function SubtitleStyleStudio({
               </label>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <span className="mb-1.5 block text-xs" style={{ color: "var(--text-secondary)" }}>
                   Text color

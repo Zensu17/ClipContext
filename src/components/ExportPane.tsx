@@ -221,7 +221,7 @@ export function ExportPane({
               };
               onApplyQuickPreset?.(nextEdits, nextStyle);
               if (hasTranscript) setBurnSubtitles(true);
-              toast.success("Preset TikTok / Reels (9:16) diterapkan!");
+              toast.success(t("export.tiktokApplied"));
             }}
             className="control-surface flex flex-col items-start gap-1 rounded-[8px] p-3 text-left"
           >
@@ -248,7 +248,7 @@ export function ExportPane({
               };
               onApplyQuickPreset?.(nextEdits, nextStyle);
               if (hasTranscript) setBurnSubtitles(true);
-              toast.success("Preset YouTube / Presentasi (16:9) diterapkan!");
+              toast.success(t("export.youtubeApplied"));
             }}
             className="control-surface flex flex-col items-start gap-1 rounded-[8px] p-3 text-left"
           >
@@ -265,7 +265,7 @@ export function ExportPane({
             type="button"
             onClick={() => {
               void onCopyAiContext?.(clip.id)
-                .then(() => toast.success("Konteks AI (Markdown + Timestamp) disalin!"))
+                .then(() => toast.success(t("export.aiCopied")))
                 .catch((err) => toast.error(String(err)));
             }}
             className="control-surface flex flex-col items-start gap-1 rounded-[8px] p-3 text-left"

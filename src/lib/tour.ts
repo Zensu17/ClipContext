@@ -36,10 +36,10 @@ export async function startClipContextTour(isId: boolean, hasClip: boolean) {
         {
           element: '[data-tour="tabs"]',
           popover: {
-            title: isId ? "4. Tab Kerja Lengkap" : "4. Studio Workflow Tabs",
+            title: isId ? "4. 5 Menu Kerja Terpisah" : "4. 5 Separated Studio Tabs",
             description: isId
-              ? "Atur Subtitle & Gaya, Edit Video (Auto Hapus Hening, 9:16, Blur Privasi), lalu Export atau salin ke AI."
-              : "Style captions, edit video (Auto Silence Remove, 9:16, Privacy Blur), then Export or copy to AI.",
+              ? "Transkrip, Gaya Subtitle (live preview di samping!), Edit Video, Export, dan Catatan AI — tanpa perlu scroll bolak-balik."
+              : "Transcript, Subtitle Style (with side-by-side live preview!), Video Edit, Export, and Notes & AI — no scrolling back up.",
           },
         },
         {

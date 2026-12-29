@@ -78,7 +78,7 @@ export function App() {
   const inTauri = isTauriRuntime();
   const [theme, setTheme] = useState<"dark" | "light">(readInitialTheme);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(readInitialSubtitleStyle);
-  const [activeTab, setActiveTab] = useState<StudioTab>("captions");
+  const [activeTab, setActiveTab] = useState<StudioTab>("transcript");
   const [commandOpen, setCommandOpen] = useState(false);
 
   const [clips, setClips] = useState<ClipSummary[]>([]);

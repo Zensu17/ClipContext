@@ -14,7 +14,7 @@ import {
   Upload,
   Video,
 } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -25,6 +25,7 @@ import type {
   ClipEditPlan,
   ClipRecord,
   EffectiveRuntimeConfig,
+  KeepRange,
   SttEngineStatus,
   SubtitleStyle,
   TranscriptSegment,
@@ -32,9 +33,12 @@ import type {
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ExportPane } from "./ExportPane";
 import { InteractiveTimeline } from "./InteractiveTimeline";
+import { SubtitleStyleStudio } from "./SubtitleStyleStudio";
 import { TranscriptPane } from "./TranscriptPane";
 import { VideoEditPane } from "./VideoEditPane";
 import { VideoStage } from "./VideoStage";
+
+export type StudioTab = "transcript" | "style" | "edit" | "export" | "notes";
 
 interface ClipWorkspaceProps {
   clip: ClipRecord | null;
@@ -46,7 +50,7 @@ interface ClipWorkspaceProps {
   onSubtitleStyleChange: (next: SubtitleStyle) => void;
   onSaveMeta: (id: string, title: string, notes: string, tags: string) => Promise<void>;
   onSaveEdits: (id: string, edits: ClipEditPlan) => Promise<void>;
-  onDetectSilence: (id: string, noiseDb: number, minSilenceSec: number) => Promise<import("../types/clip").KeepRange[]>;
+  onDetectSilence: (id: string, noiseDb: number, minSilenceSec: number) => Promise<KeepRange[]>;
   onSaveTranscript: (id: string, segments: TranscriptSegment[]) => Promise<void>;
   onAutoSplit: (id: string, maxCharsPerLine: number) => Promise<void>;
   onImportSrt: (id: string) => Promise<void>;
@@ -76,8 +80,6 @@ interface ClipWorkspaceProps {
   activeTab: StudioTab;
   onTabChange: (tab: StudioTab) => void;
 }
-
-export type StudioTab = "captions" | "edit" | "export" | "notes";
 
 export function ClipWorkspace({
   clip,
@@ -227,7 +229,7 @@ export function ClipWorkspace({
 
   if (!clip) {
     return (
-      <main className="flex flex-1 items-center justify-center p-6 lg:p-10">
+      <main className="flex flex-1 items-center justify-center overflow-y-auto p-6 lg:p-10">
         <div className="w-full max-w-2xl space-y-6">
           <div className="space-y-2 text-center">
             <h2 className="text-2xl font-semibold tracking-tight">{t("onboarding.title")}</h2>
@@ -331,10 +333,11 @@ export function ClipWorkspace({
   };
 
   const tabs: Array<{ id: StudioTab; label: string; icon: React.ReactNode }> = [
-    { id: "captions", label: t("tabs.captions"), icon: <Subtitles className="h-3.5 w-3.5" aria-hidden="true" /> },
+    { id: "transcript", label: t("tabs.transcript"), icon: <FileText className="h-3.5 w-3.5" aria-hidden="true" /> },
+    { id: "style", label: t("tabs.style"), icon: <Subtitles className="h-3.5 w-3.5" aria-hidden="true" /> },
     { id: "edit", label: t("tabs.edit"), icon: <Scissors className="h-3.5 w-3.5" aria-hidden="true" /> },
     { id: "export", label: t("tabs.export"), icon: <Film className="h-3.5 w-3.5" aria-hidden="true" /> },
-    { id: "notes", label: t("tabs.notes"), icon: <FileText className="h-3.5 w-3.5" aria-hidden="true" /> },
+    { id: "notes", label: t("tabs.notes"), icon: <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" /> },
   ];
 
   const hasTranscript = clip.transcript_segments.length > 0;
@@ -351,33 +354,37 @@ export function ClipWorkspace({
     (edits.keep_ranges[edits.keep_ranges.length - 1]?.end_ms ?? clip.duration_ms) / 1000;
 
   return (
-    <main className="flex-1 overflow-y-auto p-4 lg:p-6">
-      <div className="mx-auto max-w-5xl space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3" style={{ borderColor: "var(--border-subtle)" }}>
+    <main className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Fixed compact top strip */}
+      <div
+        className="shrink-0 space-y-2 border-b px-4 py-2.5"
+        style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-surface)" }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="truncate text-xl font-semibold tracking-tight">{clip.title}</h2>
-            <p className="font-mono-readout mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>
+            <h2 className="truncate text-base font-semibold tracking-tight">{clip.title}</h2>
+            <p className="font-mono-readout text-[11px]" style={{ color: "var(--text-secondary)" }}>
               {formatDuration(clip.duration_ms)} · {formatFileSize(clip.file_size_bytes)} ·{" "}
               {clip.transcript_segments.length} captions
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => void handleCopy()}
               disabled={busy}
-              className="btn-accent flex min-h-[36px] items-center gap-1.5 px-3.5 text-xs"
+              className="btn-accent flex min-h-[32px] items-center gap-1.5 px-3 text-xs"
             >
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-              Copy for AI Agent
+              Copy for AI
             </button>
 
             {clip.markdown_path && (
               <button
                 type="button"
                 onClick={() => void onOpenPath(clip.markdown_path!)}
-                className="control-surface flex min-h-[36px] items-center gap-1.5 px-3 text-xs font-medium"
+                className="control-surface flex min-h-[32px] items-center gap-1.5 px-2.5 text-xs font-medium"
               >
                 <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
                 Markdown
@@ -387,10 +394,10 @@ export function ClipWorkspace({
             <button
               type="button"
               onClick={() => void onOpenPath(clip.file_path)}
-              className="control-surface flex min-h-[36px] items-center gap-1.5 px-3 text-xs font-medium"
+              className="control-surface flex min-h-[32px] items-center gap-1.5 px-2.5 text-xs font-medium"
             >
               <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              Video File
+              Video
             </button>
 
             <button
@@ -398,17 +405,16 @@ export function ClipWorkspace({
               onClick={onOpenShortcuts}
               title="Keyboard shortcuts (?)"
               aria-label="Keyboard shortcuts"
-              className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
+              className="control-surface flex min-h-[32px] items-center px-2 text-xs font-medium"
             >
               <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">?</span>
             </button>
 
             <button
               type="button"
               onClick={() => setConfirmOpen(true)}
               disabled={busy}
-              className="control-surface flex min-h-[36px] items-center gap-1.5 px-3 text-xs font-medium"
+              className="control-surface flex min-h-[32px] items-center gap-1 px-2.5 text-xs font-medium"
               style={{ color: "var(--danger)" }}
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -417,269 +423,283 @@ export function ClipWorkspace({
           </div>
         </div>
 
-        <VideoStage
-          videoRef={videoRef}
-          videoUrl={videoUrl}
-          durationMs={clip.duration_ms}
-          segments={clip.transcript_segments}
-          subtitleStyle={subtitleStyle}
-          edits={edits}
-          drawingBlur={drawingBlur}
-          reducedEffects={Boolean(effectiveConfig?.reduced_effects)}
-          replayNonce={replayNonce}
-          onMarginVChange={(margin_v) =>
-            onSubtitleStyleChange({ ...subtitleStyle, margin_v })
-          }
-          onSpeedChange={(speed) => commitEdits({ ...edits, speed })}
-          onAddBlurRegion={(r) => {
-            addBlurRegion(r);
-            toast.success("Blur box added.");
-          }}
-          onFinishDrawingBlur={() => setDrawingBlur(false)}
-        />
-
-        <InteractiveTimeline
-          durationMs={clip.duration_ms}
-          waveform={waveform}
-          keepRanges={edits.keep_ranges}
-          segments={clip.transcript_segments}
-          blurRegions={edits.blur_regions}
-          canUndo={past.length > 0}
-          canRedo={future.length > 0}
-          onSeekMs={seekToMs}
-          onSplitAtPlayhead={() => {
-            const cur = useEditorStore.getState().playheadMs;
-            if (splitAt(cur, clip.duration_ms)) {
-              toast.success("Clip split at playhead.");
-            } else {
-              toast.info("Move playhead away from an edge to split.");
-            }
-          }}
-          onRemoveRange={(idx) => {
-            if (removeRange(idx)) toast.info("Section removed from export.");
-          }}
-          onResetCuts={() => {
-            resetCuts(clip.duration_ms);
-            toast.info("Full clip restored.");
-          }}
-          onUndo={() => undo()}
-          onRedo={() => redo()}
-        />
-
-        <div
-          className="flex flex-wrap items-center gap-1.5 text-[11px]"
-          aria-label="Workflow steps"
-        >
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]" aria-label="Workflow steps">
           <span
-            className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium"
+            className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium"
             style={{ borderColor: "var(--success)", color: "var(--success)" }}
           >
             <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
             {t("stepper.video")}
           </span>
           <span style={{ color: "var(--text-secondary)" }}>→</span>
-          <button
-            type="button"
-            onClick={() => onTabChange("captions")}
-            className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium"
-            style={{
-              borderColor: hasTranscript ? "var(--success)" : activeTab === "captions" ? "var(--accent)" : "var(--border-subtle)",
-              color: hasTranscript ? "var(--success)" : activeTab === "captions" ? "var(--accent)" : "var(--text-secondary)",
-            }}
-          >
-            {hasTranscript && <CheckCircle2 className="h-3 w-3" aria-hidden="true" />}
-            {t("stepper.transcript")}
-          </button>
-          <span style={{ color: "var(--text-secondary)" }}>→</span>
-          <button
-            type="button"
-            onClick={() => onTabChange("edit")}
-            className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium"
-            style={{
-              borderColor: activeTab === "edit" ? "var(--accent)" : "var(--border-subtle)",
-              color: activeTab === "edit" ? "var(--accent)" : "var(--text-secondary)",
-            }}
-          >
-            {t("stepper.edit")}
-          </button>
-          <span style={{ color: "var(--text-secondary)" }}>→</span>
-          <button
-            type="button"
-            onClick={() => onTabChange("export")}
-            className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium"
-            style={{
-              borderColor: activeTab === "export" ? "var(--accent)" : "var(--border-subtle)",
-              color: activeTab === "export" ? "var(--accent)" : "var(--text-secondary)",
-            }}
-          >
-            {t("stepper.export")}
-          </button>
+          {(
+            [
+              { id: "transcript", label: t("stepper.transcript"), done: hasTranscript },
+              { id: "style", label: t("stepper.style"), done: false },
+              { id: "edit", label: t("stepper.edit"), done: false },
+              { id: "export", label: t("stepper.export"), done: false },
+            ] as const
+          ).map((step, idx) => (
+            <span key={step.id} className="inline-flex items-center gap-1.5">
+              {idx > 0 && <span style={{ color: "var(--text-secondary)" }}>→</span>}
+              <button
+                type="button"
+                onClick={() => onTabChange(step.id)}
+                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium"
+                style={{
+                  borderColor: step.done
+                    ? "var(--success)"
+                    : activeTab === step.id
+                      ? "var(--accent)"
+                      : "var(--border-subtle)",
+                  color: step.done
+                    ? "var(--success)"
+                    : activeTab === step.id
+                      ? "var(--accent)"
+                      : "var(--text-secondary)",
+                }}
+              >
+                {step.done && <CheckCircle2 className="h-3 w-3" aria-hidden="true" />}
+                {step.label}
+              </button>
+            </span>
+          ))}
         </div>
+      </div>
 
+      {/* Split studio body: pinned Stage+Timeline left, independently scrolling 5-tab Inspector right */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden xl:flex-row">
         <div
-          data-tour="tabs"
-          role="tablist"
-          aria-label="Workspace sections"
-          className="flex flex-wrap gap-1.5 border-b pb-2"
+          className="flex shrink-0 flex-col gap-3 border-b p-3 xl:w-[54%] xl:overflow-y-auto xl:border-r xl:border-b-0"
           style={{ borderColor: "var(--border-subtle)" }}
         >
-          {tabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => onTabChange(tab.id)}
-                className={`flex min-h-[38px] items-center gap-1.5 px-3.5 text-xs font-medium ${
-                  active ? "btn-accent" : "control-surface"
-                }`}
-              >
-                {tab.icon}
-                {tab.label}
-              </button>
-            );
-          })}
+          <VideoStage
+            videoRef={videoRef}
+            videoUrl={videoUrl}
+            durationMs={clip.duration_ms}
+            segments={clip.transcript_segments}
+            subtitleStyle={subtitleStyle}
+            edits={edits}
+            drawingBlur={drawingBlur}
+            reducedEffects={Boolean(effectiveConfig?.reduced_effects)}
+            forceShowSample={activeTab === "style"}
+            replayNonce={replayNonce}
+            onMarginVChange={(margin_v) =>
+              onSubtitleStyleChange({ ...subtitleStyle, margin_v })
+            }
+            onSpeedChange={(speed) => commitEdits({ ...edits, speed })}
+            onAddBlurRegion={(r) => {
+              addBlurRegion(r);
+              toast.success("Blur box added.");
+            }}
+            onFinishDrawingBlur={() => setDrawingBlur(false)}
+          />
+
+          <InteractiveTimeline
+            durationMs={clip.duration_ms}
+            waveform={waveform}
+            keepRanges={edits.keep_ranges}
+            segments={clip.transcript_segments}
+            blurRegions={edits.blur_regions}
+            canUndo={past.length > 0}
+            canRedo={future.length > 0}
+            onSeekMs={seekToMs}
+            onSplitAtPlayhead={() => {
+              const cur = useEditorStore.getState().playheadMs;
+              if (splitAt(cur, clip.duration_ms)) {
+                toast.success("Clip split at playhead.");
+              } else {
+                toast.info("Move playhead away from an edge to split.");
+              }
+            }}
+            onRemoveRange={(idx) => {
+              if (removeRange(idx)) toast.info("Section removed from export.");
+            }}
+            onResetCuts={() => {
+              resetCuts(clip.duration_ms);
+              toast.info("Full clip restored.");
+            }}
+            onUndo={() => undo()}
+            onRedo={() => redo()}
+          />
         </div>
 
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={activeTab}
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {/* Sticky 5-tab bar */}
+          <div
+            data-tour="tabs"
+            role="tablist"
+            aria-label="Workspace sections"
+            className="flex shrink-0 flex-wrap gap-1 border-b px-3 py-2"
+            style={{
+              borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--bg-surface)",
+            }}
           >
-            {activeTab === "captions" && (
-              <TranscriptPane
-                clip={clip}
-                sttStatus={sttStatus}
-                subtitleStyle={subtitleStyle}
-                busy={busy}
-                onSubtitleStyleChange={onSubtitleStyleChange}
-                onReplayPreview={() => setReplayNonce((n) => n + 1)}
-                onSeek={(sec) => {
-                  if (videoRef.current) {
-                    videoRef.current.currentTime = sec;
-                    useEditorStore.getState().setPlayheadMs(Math.round(sec * 1000));
-                    void videoRef.current.play().catch(() => undefined);
-                  }
-                }}
-                onSaveTranscript={(segments) => onSaveTranscript(clip.id, segments)}
-                onAutoSplit={(maxChars) => onAutoSplit(clip.id, maxChars)}
-                onImportSrt={() => onImportSrt(clip.id)}
-                onTranscribeLocal={(lang, prompt) => onTranscribeLocal(clip.id, lang, prompt)}
-              />
-            )}
+            {tabs.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onTabChange(tab.id)}
+                  className={`flex min-h-[34px] items-center gap-1.5 px-2.5 text-xs font-medium ${
+                    active ? "btn-accent" : "control-surface"
+                  }`}
+                >
+                  {tab.icon}
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
 
-            {activeTab === "edit" && (
-              <VideoEditPane
-                clipId={clip.id}
-                durationMs={clip.duration_ms}
-                edits={edits}
-                drawingBlur={drawingBlur}
-                busy={busy}
-                onEditsChange={commitEdits}
-                onToggleDrawingBlur={setDrawingBlur}
-                onRemoveBlur={removeBlurRegion}
-                onDetectSilence={async (noiseDb, minSilenceSec) => {
-                  const ranges = await onDetectSilence(clip.id, noiseDb, minSilenceSec);
-                  applyKeepRanges(ranges);
-                }}
-                onSaveEdits={onSaveEdits}
-              />
-            )}
+          {/* Independently scrollable inspector content */}
+          <div className="min-h-0 flex-1 overflow-y-auto p-3 lg:p-4">
+            <motion.div
+              key={activeTab}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
+            >
+              {activeTab === "transcript" && (
+                <TranscriptPane
+                  clip={clip}
+                  sttStatus={sttStatus}
+                  subtitleStyle={subtitleStyle}
+                  busy={busy}
+                  onSeek={(sec) => {
+                    if (videoRef.current) {
+                      videoRef.current.currentTime = sec;
+                      useEditorStore.getState().setPlayheadMs(Math.round(sec * 1000));
+                      void videoRef.current.play().catch(() => undefined);
+                    }
+                  }}
+                  onSaveTranscript={(segments) => onSaveTranscript(clip.id, segments)}
+                  onAutoSplit={(maxChars) => onAutoSplit(clip.id, maxChars)}
+                  onImportSrt={() => onImportSrt(clip.id)}
+                  onTranscribeLocal={(lang, prompt) => onTranscribeLocal(clip.id, lang, prompt)}
+                />
+              )}
 
-            {activeTab === "export" && (
-              <ExportPane
-                clip={clip}
-                effectiveConfig={effectiveConfig}
-                subtitleStyle={subtitleStyle}
-                edits={edits}
-                startSec={firstStartSec}
-                endSec={lastEndSec}
-                busy={busy}
-                onTrimChange={(s, e) => {
-                  commitEdits({
-                    ...edits,
-                    keep_ranges: [
-                      {
-                        start_ms: Math.max(0, Math.round(s * 1000)),
-                        end_ms: Math.max(Math.round(s * 1000) + 100, Math.round(e * 1000)),
-                      },
-                    ],
-                  });
-                }}
-                onExportVideo={onExportVideo}
-                onCancelExport={onCancelExport}
-                onExportSubtitle={onExportSubtitle}
-                onOpenPath={onOpenPath}
-                onApplyQuickPreset={(nextEdits, nextStyle) => {
-                  commitEdits(nextEdits);
-                  onSubtitleStyleChange(nextStyle);
-                }}
-                onCopyAiContext={onCopyAiContext}
-              />
-            )}
+              {activeTab === "style" && (
+                <SubtitleStyleStudio
+                  style={subtitleStyle}
+                  onChange={onSubtitleStyleChange}
+                  onReplayPreview={() => setReplayNonce((n) => n + 1)}
+                />
+              )}
 
-            {activeTab === "notes" && (
-              <form onSubmit={handleSaveMeta} className="studio-card space-y-4 p-4">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {activeTab === "edit" && (
+                <VideoEditPane
+                  clipId={clip.id}
+                  durationMs={clip.duration_ms}
+                  edits={edits}
+                  drawingBlur={drawingBlur}
+                  busy={busy}
+                  onEditsChange={commitEdits}
+                  onToggleDrawingBlur={setDrawingBlur}
+                  onRemoveBlur={removeBlurRegion}
+                  onDetectSilence={async (noiseDb, minSilenceSec) => {
+                    const ranges = await onDetectSilence(clip.id, noiseDb, minSilenceSec);
+                    applyKeepRanges(ranges);
+                  }}
+                  onSaveEdits={onSaveEdits}
+                />
+              )}
+
+              {activeTab === "export" && (
+                <ExportPane
+                  clip={clip}
+                  effectiveConfig={effectiveConfig}
+                  subtitleStyle={subtitleStyle}
+                  edits={edits}
+                  startSec={firstStartSec}
+                  endSec={lastEndSec}
+                  busy={busy}
+                  onTrimChange={(s, e) => {
+                    commitEdits({
+                      ...edits,
+                      keep_ranges: [
+                        {
+                          start_ms: Math.max(0, Math.round(s * 1000)),
+                          end_ms: Math.max(Math.round(s * 1000) + 100, Math.round(e * 1000)),
+                        },
+                      ],
+                    });
+                  }}
+                  onExportVideo={onExportVideo}
+                  onCancelExport={onCancelExport}
+                  onExportSubtitle={onExportSubtitle}
+                  onOpenPath={onOpenPath}
+                  onApplyQuickPreset={(nextEdits, nextStyle) => {
+                    commitEdits(nextEdits);
+                    onSubtitleStyleChange(nextStyle);
+                  }}
+                  onCopyAiContext={onCopyAiContext}
+                />
+              )}
+
+              {activeTab === "notes" && (
+                <form onSubmit={handleSaveMeta} className="studio-card space-y-4 p-4">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="meta-title" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                        Title
+                      </label>
+                      <input
+                        id="meta-title"
+                        type="text"
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        className="field-input min-h-[38px] w-full px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="meta-tags" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                        Tags (comma-separated)
+                      </label>
+                      <input
+                        id="meta-tags"
+                        type="text"
+                        value={tags}
+                        onChange={(e) => setTags(e.target.value)}
+                        placeholder="bug, frontend"
+                        className="field-input min-h-[38px] w-full px-3 text-sm"
+                      />
+                    </div>
+                  </div>
+
                   <div>
-                    <label htmlFor="meta-title" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                      Title
+                    <label htmlFor="meta-notes" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                      Context notes (synced to Markdown &amp; MCP server)
                     </label>
-                    <input
-                      id="meta-title"
-                      type="text"
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      className="field-input min-h-[40px] w-full px-3 text-sm"
+                    <textarea
+                      id="meta-notes"
+                      rows={6}
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      placeholder="Write reproduction steps, technical context, or summary for your AI coding agents."
+                      className="field-input w-full px-3 py-2 text-sm"
                     />
                   </div>
-                  <div>
-                    <label htmlFor="meta-tags" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                      Tags (comma-separated)
-                    </label>
-                    <input
-                      id="meta-tags"
-                      type="text"
-                      value={tags}
-                      onChange={(e) => setTags(e.target.value)}
-                      placeholder="bug, frontend"
-                      className="field-input min-h-[40px] w-full px-3 text-sm"
-                    />
+
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="btn-accent min-h-[36px] px-4 text-xs font-semibold"
+                    >
+                      Save Metadata &amp; Notes
+                    </button>
                   </div>
-                </div>
-
-                <div>
-                  <label htmlFor="meta-notes" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                    Context notes (synced to Markdown & MCP server)
-                  </label>
-                  <textarea
-                    id="meta-notes"
-                    rows={5}
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    placeholder="Write reproduction steps, technical context, or summary for your AI coding agents."
-                    className="field-input w-full px-3 py-2 text-sm"
-                  />
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="btn-accent min-h-[38px] px-4 text-sm"
-                  >
-                    Save Metadata & Notes
-                  </button>
-                </div>
-              </form>
-            )}
-          </motion.div>
-        </AnimatePresence>
+                </form>
+              )}
+            </motion.div>
+          </div>
+        </div>
       </div>
 
       <ConfirmDialog

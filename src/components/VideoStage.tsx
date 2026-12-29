@@ -14,8 +14,9 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { formatDuration, formatTimestamp } from "../lib/format";
 import {
   getPresetMeta,
@@ -39,18 +40,13 @@ interface VideoStageProps {
   edits: ClipEditPlan;
   drawingBlur: boolean;
   reducedEffects: boolean;
+  forceShowSample?: boolean;
   replayNonce: number;
   onMarginVChange: (marginV: number) => void;
   onSpeedChange: (speed: number) => void;
   onAddBlurRegion: (region: BlurRegion) => void;
   onFinishDrawingBlur: () => void;
 }
-
-const SAMPLE_PREVIEW_SEG: TranscriptSegment = {
-  start_ms: 0,
-  end_ms: 2400,
-  text: "Halo dunia, ini contoh animasi subtitle di ClipContext",
-};
 
 const SPEED_STEPS = [0.75, 1, 1.25, 1.5, 2];
 
@@ -76,12 +72,14 @@ export function VideoStage({
   edits,
   drawingBlur,
   reducedEffects,
+  forceShowSample = false,
   replayNonce,
   onMarginVChange,
   onSpeedChange,
   onAddBlurRegion,
   onFinishDrawingBlur,
 }: VideoStageProps) {
+  const { t } = useTranslation();
   const outerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
 
@@ -96,6 +94,7 @@ export function VideoStage({
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [replayTimeMs, setReplayTimeMs] = useState<number | null>(null);
+  const [stageHeight, setStageHeight] = useState(360);
   const [draggingSub, setDraggingSub] = useState(false);
   const dragSubRef = useRef<{ y: number; marginV: number } | null>(null);
 
@@ -104,7 +103,30 @@ export function VideoStage({
     null,
   );
 
-  // Sync preview video playback speed and volume with edit plan / controls.
+  const sampleSeg = useMemo<TranscriptSegment>(
+    () => ({
+      start_ms: 0,
+      end_ms: 2600,
+      text: t("stage.sampleCaption"),
+    }),
+    [t],
+  );
+
+  // Measure actual stage height only on resize so preview fonts match PlayResY=1080 ASS exports.
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const update = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 40) setStageHeight(h);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [edits.aspect_ratio]);
+
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
@@ -158,7 +180,6 @@ export function VideoStage({
     return () => window.cancelAnimationFrame(rafId);
   }, [isPlaying, setIsPlaying, setPlayheadMs, videoRef]);
 
-  // Clear replay preview when playback starts or user scrubs externally.
   useEffect(() => {
     if (isPlaying && replayTimeMs !== null) {
       setReplayTimeMs(null);
@@ -169,8 +190,8 @@ export function VideoStage({
     if (replayNonce <= 0 || isPlaying) return;
     const currentMs = useEditorStore.getState().playheadMs;
     const targetSeg =
-      findActiveSegment(segments, currentMs) ?? segments[0] ?? SAMPLE_PREVIEW_SEG;
-    const segDur = Math.max(1200, Math.min(3200, targetSeg.end_ms - targetSeg.start_ms));
+      findActiveSegment(segments, currentMs) ?? segments[0] ?? sampleSeg;
+    const segDur = Math.max(1400, Math.min(3200, targetSeg.end_ms - targetSeg.start_ms));
     const started = performance.now();
     let rafId = 0;
 
@@ -186,7 +207,7 @@ export function VideoStage({
     setReplayTimeMs(targetSeg.start_ms);
     rafId = window.requestAnimationFrame(step);
     return () => window.cancelAnimationFrame(rafId);
-  }, [replayNonce]);
+  }, [replayNonce, sampleSeg]);
 
   const effectiveTimeMs = replayTimeMs !== null && !isPlaying ? replayTimeMs : playheadMs;
 
@@ -194,11 +215,11 @@ export function VideoStage({
     if (!previewEnabled) return null;
     const hit = findActiveSegment(segments, effectiveTimeMs);
     if (hit) return hit;
-    if (replayTimeMs !== null && !isPlaying) {
-      return segments[0] ?? SAMPLE_PREVIEW_SEG;
+    if ((replayTimeMs !== null || forceShowSample) && !isPlaying) {
+      return segments[0] ?? sampleSeg;
     }
     return null;
-  }, [effectiveTimeMs, isPlaying, previewEnabled, replayTimeMs, segments]);
+  }, [effectiveTimeMs, forceShowSample, isPlaying, previewEnabled, replayTimeMs, sampleSeg, segments]);
 
   const wordLines = useMemo(() => {
     if (!activeSegment) return [];
@@ -221,33 +242,33 @@ export function VideoStage({
   }, [subtitleStyle.margin_v, subtitleStyle.position]);
 
   const boxStyle = useMemo<React.CSSProperties>(() => {
-    const isVertical = edits.aspect_ratio === "9:16" || edits.aspect_ratio === "4:5";
-    const fontScale =
+    // Match src-tauri/src/export.rs base pixel sizes at PlayResY=1080 scaled to actual stageHeight.
+    const baseAssPx =
       subtitleStyle.font_size === "sm"
-        ? isVertical
-          ? "clamp(10px, 1.3vw, 13px)"
-          : "clamp(11px, 1.55vw, 15px)"
+        ? 36
         : subtitleStyle.font_size === "lg"
-          ? isVertical
-            ? "clamp(12px, 1.7vw, 17px)"
-            : "clamp(14px, 2.15vw, 22px)"
-          : isVertical
-            ? "clamp(11px, 1.45vw, 15px)"
-            : "clamp(12px, 1.85vw, 18px)";
+          ? 52
+          : 44;
+    const scale = Math.max(0.24, Math.min(1.0, stageHeight / 1080));
+    const fontSizePx = Math.max(11, Math.round(baseAssPx * scale));
+    const padY = Math.max(3, Math.round(10 * scale));
+    const padX = Math.max(8, Math.round(22 * scale));
     const isBox = presetMeta.backgroundCss !== "transparent";
 
     return {
       fontFamily: subtitleStyle.font_family || presetMeta.fontFamily,
-      fontSize: fontScale,
+      fontSize: `${fontSizePx}px`,
       fontWeight: presetMeta.fontWeight,
+      lineHeight: 1.28,
       color: subtitleStyle.text_color || presetMeta.textColor,
       background: presetMeta.backgroundCss,
       textShadow: presetMeta.textShadow,
       textTransform: subtitleStyle.uppercase ? "uppercase" : "none",
-      padding: isBox ? "5px 14px" : "2px 8px",
-      borderRadius: isBox ? "7px" : "0px",
+      padding: isBox ? `${padY}px ${padX}px` : "2px 6px",
+      borderRadius: isBox ? `${Math.max(5, Math.round(12 * scale))}px` : "0px",
+      maxWidth: "90%",
     };
-  }, [edits.aspect_ratio, presetMeta, subtitleStyle]);
+  }, [presetMeta, stageHeight, subtitleStyle]);
 
   const motionProps = useMemo(() => {
     const ease: [number, number, number, number] = [0.23, 1, 0.32, 1];
@@ -256,28 +277,24 @@ export function VideoStage({
         return {
           initial: { opacity: 0 },
           animate: { opacity: 1 },
-          exit: { opacity: 0 },
-          transition: { duration: 0.12, ease },
+          transition: { duration: 0.14, ease },
         };
       case "pop":
         return {
-          initial: { opacity: 0, scale: 0.88 },
+          initial: { opacity: 0, scale: 0.9 },
           animate: { opacity: 1, scale: 1 },
-          exit: { opacity: 0, scale: 0.96 },
-          transition: { type: "spring" as const, duration: 0.24, bounce: 0.24 },
+          transition: { type: "spring" as const, duration: 0.24, bounce: 0.22 },
         };
       case "slide_up":
         return {
-          initial: { opacity: 0, y: subtitleStyle.position === "top" ? -12 : 12 },
+          initial: { opacity: 0, y: subtitleStyle.position === "top" ? -10 : 10 },
           animate: { opacity: 1, y: 0 },
-          exit: { opacity: 0, y: subtitleStyle.position === "top" ? -6 : 6 },
           transition: { duration: 0.16, ease },
         };
       default:
         return {
           initial: { opacity: 1 },
           animate: { opacity: 1 },
-          exit: { opacity: 0 },
           transition: { duration: 0.05 },
         };
     }
@@ -286,13 +303,13 @@ export function VideoStage({
   const aspectClassStyle = useMemo<React.CSSProperties>(() => {
     switch (edits.aspect_ratio) {
       case "9:16":
-        return { aspectRatio: "9 / 16", height: "min(56vh, 500px)", width: "auto", maxWidth: "100%" };
+        return { aspectRatio: "9 / 16", height: "min(44vh, 380px)", width: "auto", maxWidth: "100%" };
       case "4:5":
-        return { aspectRatio: "4 / 5", height: "min(56vh, 500px)", width: "auto", maxWidth: "100%" };
+        return { aspectRatio: "4 / 5", height: "min(44vh, 380px)", width: "auto", maxWidth: "100%" };
       case "1:1":
-        return { aspectRatio: "1 / 1", height: "min(56vh, 480px)", width: "auto", maxWidth: "100%" };
+        return { aspectRatio: "1 / 1", height: "min(44vh, 370px)", width: "auto", maxWidth: "100%" };
       default:
-        return { aspectRatio: "16 / 9", width: "100%", maxHeight: "min(58vh, 540px)" };
+        return { aspectRatio: "16 / 9", width: "100%", maxHeight: "min(44vh, 390px)" };
     }
   }, [edits.aspect_ratio]);
 
@@ -337,9 +354,9 @@ export function VideoStage({
 
   const handleSubPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!draggingSub || !dragSubRef.current || !stageRef.current) return;
-    const stageHeight = Math.max(120, stageRef.current.getBoundingClientRect().height);
+    const h = Math.max(120, stageRef.current.getBoundingClientRect().height);
     const deltaPx = e.clientY - dragSubRef.current.y;
-    const delta1080 = (deltaPx / stageHeight) * 1080;
+    const delta1080 = (deltaPx / h) * 1080;
     const nextMargin =
       subtitleStyle.position === "top"
         ? dragSubRef.current.marginV + delta1080
@@ -437,13 +454,13 @@ export function VideoStage({
               {edits.aspect_ratio} · {edits.crop_mode === "crop_center" ? "crop" : "fit"}
             </span>
           ) : (
-            <span className="text-[11px]">Preview</span>
+            <span className="text-[11px]">{t("stage.preview")}</span>
           )}
 
           {drawingBlur && (
             <span className="flex items-center gap-1 font-medium" style={{ color: "var(--accent)" }}>
               <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-              Drag pada video untuk membuat kotak blur
+              {t("stage.dragBlurHint")}
             </span>
           )}
         </div>
@@ -459,11 +476,11 @@ export function VideoStage({
           ) : (
             <EyeOff className="h-3 w-3" aria-hidden="true" />
           )}
-          {previewEnabled ? "Subtitle ON" : "Subtitle OFF"}
+          {previewEnabled ? t("stage.captionsOn") : t("stage.captionsOff")}
         </button>
       </div>
 
-      {/* Cinema framing wrapper so 9:16 / 1:1 / 4:5 preview accurately */}
+      {/* Cinema framing wrapper */}
       <div
         className="flex w-full items-center justify-center p-2"
         style={{ backgroundColor: "var(--bg-stage)" }}
@@ -505,7 +522,7 @@ export function VideoStage({
               className="flex h-full w-full items-center justify-center p-4 text-center text-sm"
               style={{ color: "var(--text-secondary)" }}
             >
-              Playback video aktif di aplikasi desktop Tauri.
+              {t("stage.desktopOnlyPlayback")}
             </div>
           )}
 
@@ -554,73 +571,72 @@ export function VideoStage({
             </div>
           )}
 
-          {/* Non-blocking subtitle overlay without blank mode="wait" flicker */}
-          <AnimatePresence>
-            {activeSegment && wordLines.length > 0 && !drawingBlur && (
-              <motion.div
-                key={`${activeSegment.start_ms}-${subtitleStyle.animation}-${replayNonce}`}
-                {...motionProps}
-                onClick={(e) => e.stopPropagation()}
-                onPointerDown={handleSubPointerDown}
-                onPointerMove={handleSubPointerMove}
-                onPointerUp={handleSubPointerUp}
-                onPointerCancel={handleSubPointerUp}
-                title="Drag ke atas/bawah untuk atur posisi subtitle"
-                className="absolute inset-x-0 z-10 flex cursor-grab justify-center px-[6%] select-none active:cursor-grabbing"
-                style={overlayPositionStyle}
-              >
-                <div className="relative text-center leading-snug" style={boxStyle}>
-                  {draggingSub && (
-                    <span className="absolute -top-5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded bg-black/85 px-1.5 py-0.5 font-mono-readout text-[10px] text-white">
-                      <GripHorizontal className="h-3 w-3" aria-hidden="true" />
-                      {subtitleStyle.margin_v}px
-                    </span>
-                  )}
-                  {wordLines.map((line, lineIdx) => (
-                    <div key={lineIdx} className="flex flex-wrap justify-center gap-x-[0.28em]">
-                      {line.map((w, wordIdx) => {
-                        const state = activeWordKey(w.start_ms, w.end_ms);
-                        if (subtitleStyle.animation === "word_reveal" && state === "future") {
-                          return null;
-                        }
-                        const isWordHighlight =
-                          subtitleStyle.animation === "word_highlight" && state === "active";
-                        const isKaraokeLit =
-                          subtitleStyle.animation === "karaoke" &&
-                          (state === "active" || state === "past");
-                        const isRevealPop =
-                          subtitleStyle.animation === "word_reveal" && state === "active";
+          {/* Single-keyed subtitle overlay: NO AnimatePresence double-overlap flicker */}
+          {activeSegment && wordLines.length > 0 && !drawingBlur && (
+            <motion.div
+              key={`${activeSegment.start_ms}-${subtitleStyle.animation}-${replayNonce}`}
+              {...motionProps}
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={handleSubPointerDown}
+              onPointerMove={handleSubPointerMove}
+              onPointerUp={handleSubPointerUp}
+              onPointerCancel={handleSubPointerUp}
+              title={t("stage.dragSubHint")}
+              className="absolute inset-x-0 z-10 flex cursor-grab justify-center px-[5%] select-none active:cursor-grabbing"
+              style={overlayPositionStyle}
+            >
+              <div className="relative text-center" style={boxStyle}>
+                {draggingSub && (
+                  <span className="font-mono-readout absolute -top-5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded bg-black/85 px-1.5 py-0.5 text-[10px] text-white">
+                    <GripHorizontal className="h-3 w-3" aria-hidden="true" />
+                    {subtitleStyle.margin_v}px
+                  </span>
+                )}
+                {wordLines.map((line, lineIdx) => (
+                  <div key={lineIdx} className="flex flex-wrap justify-center gap-x-[0.3em]">
+                    {line.map((w, wordIdx) => {
+                      const state = activeWordKey(w.start_ms, w.end_ms);
+                      const isRevealHidden =
+                        subtitleStyle.animation === "word_reveal" && state === "future";
+                      const isWordHighlight =
+                        subtitleStyle.animation === "word_highlight" && state === "active";
+                      const isKaraokeLit =
+                        subtitleStyle.animation === "karaoke" &&
+                        (state === "active" || state === "past");
+                      const isRevealPop =
+                        subtitleStyle.animation === "word_reveal" && state === "active";
 
-                        return (
-                          <span
-                            key={`${w.start_ms}-${wordIdx}`}
-                            className="inline-block transition-transform duration-100"
-                            style={{
-                              color:
-                                isWordHighlight || isKaraokeLit || isRevealPop
-                                  ? subtitleStyle.highlight_color
-                                  : undefined,
-                              transform: isWordHighlight
-                                ? "scale(1.13)"
-                                : isRevealPop
-                                  ? "scale(1.06)"
-                                  : "scale(1)",
-                            }}
-                          >
-                            {w.word}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  ))}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+                      return (
+                        <span
+                          key={`${w.start_ms}-${wordIdx}`}
+                          className="inline-block transition-[transform,opacity,color] duration-100"
+                          style={{
+                            opacity: isRevealHidden ? 0 : 1,
+                            color:
+                              isWordHighlight || isKaraokeLit || isRevealPop
+                                ? subtitleStyle.highlight_color
+                                : undefined,
+                            transformOrigin: "center bottom",
+                            transform: isWordHighlight
+                              ? "scale(1.07)"
+                              : isRevealPop
+                                ? "scale(1.04)"
+                                : "scale(1)",
+                          }}
+                        >
+                          {w.word}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          )}
         </div>
       </div>
 
-      {/* Custom Studio Transport Bar (never overlaps captions) */}
+      {/* Custom Studio Transport Bar */}
       <div
         className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2"
         style={{
@@ -649,7 +665,7 @@ export function VideoStage({
             onClick={() => seekByMs(-5000)}
             disabled={!videoUrl}
             aria-label="Back 5 seconds"
-            title="-5s (J / ←)"
+            title="-5s (J / Left)"
             className="control-surface flex h-7 w-7 items-center justify-center"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -660,7 +676,7 @@ export function VideoStage({
             onClick={() => seekByMs(5000)}
             disabled={!videoUrl}
             aria-label="Forward 5 seconds"
-            title="+5s (L / →)"
+            title="+5s (L / Right)"
             className="control-surface flex h-7 w-7 items-center justify-center"
           >
             <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -701,13 +717,13 @@ export function VideoStage({
               type="button"
               onClick={() => setPreviewCuts(!previewCuts)}
               aria-pressed={previewCuts}
-              title="Skip bagian yang dihapus saat video diputar"
+              title={t("stage.skipCutsTooltip")}
               className={`flex min-h-[28px] items-center gap-1 px-2 text-[11px] font-medium ${
                 previewCuts ? "btn-accent" : "control-surface"
               }`}
             >
               <Scissors className="h-3 w-3" aria-hidden="true" />
-              Skip Cuts
+              {t("stage.skipCuts")}
             </button>
           )}
 

@@ -26,7 +26,7 @@ export interface CommandPaletteActions {
   onToggleTheme: () => void;
   onToggleLang: () => void;
   onCopyAiContext: () => void;
-  onSwitchTab: (tab: "captions" | "edit" | "export" | "notes") => void;
+  onSwitchTab: (tab: "transcript" | "style" | "edit" | "export" | "notes") => void;
   onSetAspect: (ratio: "original" | "16:9" | "9:16" | "1:1") => void;
 }
 
@@ -123,11 +123,18 @@ export default function CommandPalette({
                   className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:opacity-60"
                 >
                   <Command.Item
-                    onSelect={() => run(() => actions.onSwitchTab("captions"))}
+                    onSelect={() => run(() => actions.onSwitchTab("transcript"))}
+                    className="flex cursor-pointer items-center gap-2 rounded-[6px] px-2.5 py-2 data-[selected=true]:bg-[var(--accent-soft)]"
+                  >
+                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                    {t("tabs.transcript")}
+                  </Command.Item>
+                  <Command.Item
+                    onSelect={() => run(() => actions.onSwitchTab("style"))}
                     className="flex cursor-pointer items-center gap-2 rounded-[6px] px-2.5 py-2 data-[selected=true]:bg-[var(--accent-soft)]"
                   >
                     <Subtitles className="h-3.5 w-3.5" aria-hidden="true" />
-                    {t("tabs.captions")}
+                    {t("tabs.style")}
                   </Command.Item>
                   <Command.Item
                     onSelect={() => run(() => actions.onSwitchTab("edit"))}

@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { buildAiPolishPrompt, parseAiPolishJson } from "../lib/aiPolish";
 import { formatDuration, formatTimestamp, parseTimestampInput } from "../lib/format";
@@ -27,7 +28,6 @@ import {
   STT_LANGUAGES,
 } from "../lib/transcriptHelpers";
 import { useEditorStore } from "../store/useEditorStore";
-import { SubtitleStyleStudio } from "./SubtitleStyleStudio";
 import { isTauriRuntime } from "../lib/tauri";
 import type {
   ClipRecord,
@@ -42,8 +42,6 @@ interface TranscriptPaneProps {
   sttStatus: SttEngineStatus | null;
   subtitleStyle: SubtitleStyle;
   busy: boolean;
-  onSubtitleStyleChange: (next: SubtitleStyle) => void;
-  onReplayPreview: () => void;
   onSeek: (seconds: number) => void;
   onSaveTranscript: (segments: TranscriptSegment[]) => Promise<void>;
   onAutoSplit: (maxCharsPerLine: number) => Promise<void>;
@@ -72,16 +70,17 @@ export function TranscriptPane({
   sttStatus,
   subtitleStyle,
   busy,
-  onSubtitleStyleChange,
-  onReplayPreview,
   onSeek,
   onSaveTranscript,
   onAutoSplit,
   onImportSrt,
   onTranscribeLocal,
 }: TranscriptPaneProps) {
+  const { t, i18n } = useTranslation();
   const [rows, setRows] = useState<EditableSegment[]>([]);
-  const [language, setLanguage] = useState("id");
+  const [language, setLanguage] = useState(() =>
+    i18n.language.startsWith("id") ? "id" : "auto",
+  );
   const [glossary, setGlossary] = useState(readInitialGlossary);
   const [transcribing, setTranscribing] = useState(false);
   const [progress, setProgress] = useState<TranscribeProgress | null>(null);
@@ -289,7 +288,7 @@ export function TranscriptPane({
       .filter((s) => s.text.trim().length > 0);
     const { segments: cleaned, removedCount } = removeFillersFromSegments(current);
     if (removedCount === 0) {
-      toast.info("Tidak ada kata pengisi (ehh/emm/umm/anu) yang ditemukan.");
+      toast.info(t("transcript.noFillersFound"));
       return;
     }
     setRows(
@@ -299,7 +298,7 @@ export function TranscriptPane({
         text: seg.text,
       })),
     );
-    toast.success(`Menghapus ${removedCount} kata pengisi. Klik Simpan Transkrip untuk menyimpan.`);
+    toast.success(t("transcript.fillersRemoved", { count: removedCount }));
   };
 
   const handleCopyChapters = async () => {
@@ -312,12 +311,12 @@ export function TranscriptPane({
       .filter((s) => s.text.length > 0);
     const text = buildChaptersText(current);
     if (!text) {
-      toast.info("Belum ada transkrip untuk dibuat chapter.");
+      toast.info(t("transcript.noChapters"));
       return;
     }
     try {
       await navigator.clipboard.writeText(text);
-      toast.success("Daftar chapter YouTube disalin ke clipboard.");
+      toast.success(t("transcript.chaptersCopied"));
     } catch (err) {
       toast.error(String(err));
     }
@@ -430,30 +429,30 @@ export function TranscriptPane({
             type="button"
             onClick={handleTranscribe}
             disabled={busy || transcribing}
-            className="btn-accent flex min-h-[38px] items-center gap-1.5 px-3.5 text-xs"
+            className="btn-accent flex min-h-[36px] items-center gap-1.5 px-3 text-xs"
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            {transcribing ? "Transcribing..." : "Transcribe Locally"}
+            {transcribing ? t("transcript.transcribing") : t("transcript.transcribe")}
           </button>
 
           <button
             type="button"
             onClick={handleAutoSplit}
             disabled={busy || transcribing || rows.length === 0}
-            className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
+            className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
           >
             <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
-            Auto-Split Captions
+            {t("transcript.autoSplit")}
           </button>
 
           <button
             type="button"
             onClick={handleImport}
             disabled={busy || transcribing}
-            className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
+            className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
           >
             <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-            Import .srt
+            {t("transcript.importSrt")}
           </button>
 
           <button
@@ -464,10 +463,10 @@ export function TranscriptPane({
             }}
             aria-expanded={aiPolishOpen}
             disabled={rows.length === 0}
-            className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
+            className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
           >
             <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
-            AI Polish
+            {t("transcript.aiPolish")}
           </button>
 
           <button
@@ -477,59 +476,59 @@ export function TranscriptPane({
               setAiPolishOpen(false);
             }}
             aria-expanded={findOpen}
-            className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
+            className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
           >
             <Replace className="h-3.5 w-3.5" aria-hidden="true" />
-            Find & Replace
+            {t("transcript.findReplace")}
           </button>
 
           <button
             type="button"
             onClick={handleRemoveFillers}
             disabled={busy || rows.length === 0}
-            title="Hapus kata pengisi seperti ehh, emm, umm, anu"
-            className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
+            title={t("transcript.removeFillersTooltip")}
+            className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
           >
             <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
-            Hapus Filler
+            {t("transcript.removeFillers")}
           </button>
 
           <button
             type="button"
             onClick={() => void handleCopyChapters()}
             disabled={busy || rows.length === 0}
-            title="Salin daftar chapter timestamp untuk YouTube / catatan"
-            className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
+            title={t("transcript.ytChaptersTooltip")}
+            className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
           >
             <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
-            Chapter YT
+            {t("transcript.ytChapters")}
           </button>
 
           <button
             type="button"
             onClick={handleAddRow}
             disabled={busy}
-            className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
+            className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            Add
+            {t("transcript.add")}
           </button>
 
           <button
             type="button"
             onClick={handleSave}
             disabled={busy}
-            className="control-surface ml-auto flex min-h-[38px] items-center gap-1.5 px-3.5 text-xs font-semibold"
+            className="control-surface ml-auto flex min-h-[36px] items-center gap-1.5 px-3 text-xs font-semibold"
           >
             <Save className="h-3.5 w-3.5" aria-hidden="true" />
-            Save Transcript
+            {t("transcript.save")}
           </button>
         </div>
 
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label htmlFor="stt-glossary" className="block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-              Kamus Istilah Teknis (membantu akurasi Whisper untuk istilah campur Inggris)
+              {t("transcript.glossaryLabel")}
             </label>
             <div className="flex flex-wrap items-center gap-1">
               {GLOSSARY_PRESETS.map((preset) => (
@@ -556,7 +555,7 @@ export function TranscriptPane({
                 // ignore storage errors
               }
             }}
-            placeholder="Contoh: CrisisSim, Spring Boot, PostgreSQL, JDBC, JaCoCo, SonarQube, Jenkins"
+            placeholder={t("transcript.glossaryPlaceholder")}
             className="field-input min-h-[36px] w-full px-3 text-xs"
           />
         </div>
@@ -698,12 +697,6 @@ export function TranscriptPane({
           </p>
         )}
       </section>
-
-      <SubtitleStyleStudio
-        style={subtitleStyle}
-        onChange={onSubtitleStyleChange}
-        onReplayPreview={onReplayPreview}
-      />
 
       <section aria-label="Caption segments" className="studio-card p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

@@ -110,6 +110,13 @@
   color: var(--text-primary);
 }
 
+@media (min-width: 1024px) {
+  .app-shell {
+    height: 100vh;
+    overflow: hidden;
+  }
+}
+
 .studio-card {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);

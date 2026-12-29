@@ -3,28 +3,28 @@ import { initReactI18next } from "react-i18next";
 import { en } from "./locales/en";
 import { id } from "./locales/id";
 
-function readInitialLanguage(): "id" | "en" {
+function readInitialLanguage(): "en" | "id" {
   try {
     const saved = localStorage.getItem("clipcontext-lang");
-    return saved === "en" ? "en" : "id";
+    return saved === "id" ? "id" : "en";
   } catch {
-    return "id";
+    return "en";
   }
 }
 
 void i18n.use(initReactI18next).init({
   resources: {
-    id: { translation: id },
     en: { translation: en },
+    id: { translation: id },
   },
   lng: readInitialLanguage(),
-  fallbackLng: "id",
+  fallbackLng: "en",
   interpolation: {
     escapeValue: false,
   },
 });
 
-export function setAppLanguage(lang: "id" | "en") {
+export function setAppLanguage(lang: "en" | "id") {
   void i18n.changeLanguage(lang);
   try {
     localStorage.setItem("clipcontext-lang", lang);

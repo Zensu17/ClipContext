@@ -18,28 +18,28 @@ interface EnvironmentDrawerProps {
 }
 
 const WHISPER_MODEL_OPTIONS = [
-  { id: "auto", label: "Auto", desc: "Otomatis sesuai spesifikasi PC" },
-  { id: "tiny", label: "tiny", desc: "Sangat Cepat (~75 MB · dasar)" },
-  { id: "base", label: "base", desc: "Ringan / Low-End (~145 MB)" },
-  { id: "small", label: "small", desc: "Seimbang (~480 MB)" },
-  { id: "medium", label: "medium", desc: "Akurasi Tinggi (~1.5 GB)" },
+  { id: "auto", label: "Auto", desc: "Auto-selected for your hardware" },
+  { id: "tiny", label: "tiny", desc: "Fastest (~75 MB · basic)" },
+  { id: "base", label: "base", desc: "Light / Low-End (~145 MB)" },
+  { id: "small", label: "small", desc: "Balanced (~480 MB)" },
+  { id: "medium", label: "medium", desc: "High Accuracy (~1.5 GB)" },
   {
     id: "large-v3-turbo",
     label: "large-v3-turbo",
-    desc: "Terbaik untuk Indonesia & Teknis (~1.6 GB)",
+    desc: "Best Accuracy & Mixed Language (~1.6 GB)",
   },
 ];
 
 function friendlyEncoderName(enc: string): string {
   switch (enc) {
     case "h264_nvenc":
-      return "NVIDIA NVENC (GPU Cepat)";
+      return "NVIDIA NVENC (Fast GPU)";
     case "h264_qsv":
       return "Intel QuickSync (GPU)";
     case "h264_amf":
       return "AMD AMF (GPU)";
     case "libx264":
-      return "CPU x264 (Universal / Aman)";
+      return "CPU x264 (Universal / Safe)";
     default:
       return enc;
   }
@@ -192,13 +192,13 @@ export function EnvironmentDrawer({
             <div className="flex-1 overflow-y-auto px-5 py-4 text-sm">
               {!inTauri && (
                 <p style={{ color: "var(--text-secondary)" }}>
-                  Pengaturan backend tersedia saat dijalankan melalui{" "}
+                  {t("settings.backendDesktopOnly")}{" "}
                   <span className="font-mono-readout">npm run tauri dev</span>.
                 </p>
               )}
 
               {inTauri && loading && (
-                <p style={{ color: "var(--text-secondary)" }}>Mendeteksi perangkat & model lokal...</p>
+                <p style={{ color: "var(--text-secondary)" }}>{t("settings.detecting")}</p>
               )}
 
               {inTauri && !loading && error && (
@@ -328,7 +328,7 @@ export function EnvironmentDrawer({
                       </span>
                     ) : (
                       <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
-                        Aktif: {env.effective.tier} · {env.effective.whisper_model} ({env.effective.whisper_device})
+                        {t("settings.activeSummary")}: {env.effective.tier} · {env.effective.whisper_model} ({env.effective.whisper_device})
                       </span>
                     )}
 
@@ -405,7 +405,7 @@ export function EnvironmentDrawer({
                           ))}
                         </ul>
                       ) : (
-                        <span style={{ color: "var(--text-secondary)" }}>Tidak ada mikrofon terdeteksi.</span>
+                        <span style={{ color: "var(--text-secondary)" }}>{t("settings.noMic")}</span>
                       )}
                     </dd>
                   </div>

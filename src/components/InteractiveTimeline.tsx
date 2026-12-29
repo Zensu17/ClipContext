@@ -8,6 +8,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { memo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { formatDuration, formatTimestamp } from "../lib/format";
 import { useEditorStore } from "../store/useEditorStore";
 import type { BlurRegion, KeepRange, TranscriptSegment } from "../types/clip";
@@ -99,6 +100,7 @@ export function InteractiveTimeline({
   onUndo,
   onRedo,
 }: InteractiveTimelineProps) {
+  const { t } = useTranslation();
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState(1);
   const [scrubbing, setScrubbing] = useState(false);
@@ -125,10 +127,10 @@ export function InteractiveTimeline({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-semibold">Timeline</span>
+          <span className="font-semibold">{t("timeline.title")}</span>
           <PlayheadTimecode safeDur={safeDur} />
           <span className="font-mono-readout" style={{ color: "var(--text-secondary)" }}>
-            · {keepRanges.length} bagian ({formatDuration(keptTotalMs)})
+            · {keepRanges.length} {keepRanges.length === 1 ? t("timeline.parts") : t("timeline.partsPlural")} ({formatDuration(keptTotalMs)})
           </span>
         </div>
 
@@ -136,11 +138,11 @@ export function InteractiveTimeline({
           <button
             type="button"
             onClick={onSplitAtPlayhead}
-            title="Potong video di posisi playhead (S)"
+            title={t("timeline.splitTooltip")}
             className="control-surface flex min-h-[30px] items-center gap-1 px-2.5 text-xs font-medium"
           >
             <Scissors className="h-3 w-3" aria-hidden="true" />
-            Split (S)
+            {t("timeline.split")}
           </button>
 
           <button
@@ -168,11 +170,11 @@ export function InteractiveTimeline({
           <button
             type="button"
             onClick={onResetCuts}
-            title="Kembalikan video utuh"
+            title={t("timeline.resetTooltip")}
             className="control-surface flex min-h-[30px] items-center gap-1 px-2.5 text-xs"
           >
             <RotateCcw className="h-3 w-3" aria-hidden="true" />
-            Reset
+            {t("timeline.reset")}
           </button>
 
           <div className="flex items-center gap-1 pl-1">
@@ -247,7 +249,7 @@ export function InteractiveTimeline({
                         onRemoveRange(idx);
                       }}
                       aria-label={`Remove segment ${idx + 1}`}
-                      title="Hapus bagian ini dari hasil export"
+                      title={t("timeline.removeTooltip")}
                       className="mr-0.5 flex h-5 w-5 items-center justify-center rounded bg-black/70 text-white opacity-90 hover:bg-red-700"
                     >
                       <Trash2 className="h-3 w-3" aria-hidden="true" />
@@ -314,22 +316,22 @@ export function InteractiveTimeline({
             className="inline-block h-2.5 w-2.5 rounded-sm border"
             style={{ backgroundColor: "var(--accent-soft)", borderColor: "var(--accent)" }}
           />
-          Bagian Video (Disimpan)
+          {t("timeline.legendKept")}
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span
             className="inline-block h-2.5 w-2.5 rounded-sm"
             style={{ backgroundColor: "var(--text-secondary)", opacity: 0.65 }}
           />
-          Gelombang Suara
+          {t("timeline.legendAudio")}
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: "#60a5fa" }} />
-          Subtitle
+          {t("timeline.legendCaptions")}
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: "#fbbf24" }} />
-          Blur Privasi
+          {t("timeline.legendBlur")}
         </span>
       </div>
     </section>
