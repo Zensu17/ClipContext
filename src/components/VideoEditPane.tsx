@@ -1,5 +1,7 @@
 import {
   Bookmark,
+  ChevronDown,
+  ChevronUp,
   FlipHorizontal2,
   Gauge,
   Mic,
@@ -8,6 +10,7 @@ import {
   RotateCcw,
   RotateCw,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Type,
@@ -75,6 +78,7 @@ export function VideoEditPane({
   const [noiseDb, setNoiseDb] = useState(-32);
   const [minSilenceSec, setMinSilenceSec] = useState(0.8);
   const [detecting, setDetecting] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   const handleSilenceDetect = async () => {
     setDetecting(true);
@@ -111,6 +115,18 @@ export function VideoEditPane({
       saturation: 1,
     });
   };
+
+  const activePolishCount =
+    ((edits.filter_preset ?? "none") !== "none" ||
+    Math.abs(edits.brightness ?? 0) >= 0.01 ||
+    Math.abs((edits.contrast ?? 1) - 1) >= 0.01 ||
+    Math.abs((edits.saturation ?? 1) - 1) >= 0.01
+      ? 1
+      : 0) +
+    ((edits.fade_in_sec ?? 0) > 0.05 || (edits.fade_out_sec ?? 0) > 0.05 ? 1 : 0) +
+    (edits.flip_h || (edits.rotate_deg ?? 0) !== 0 ? 1 : 0) +
+    ((edits.watermark_text ?? "").trim().length > 0 ? 1 : 0) +
+    (edits.mute_audio || Math.abs(edits.audio_gain_db ?? 0) >= 0.1 ? 1 : 0);
 
   const markers = edits.markers ?? [];
 
@@ -174,11 +190,11 @@ export function VideoEditPane({
         </div>
       </section>
 
-      {/* 2. Aspect Ratio & Orientation */}
-      <section aria-label="Framing and orientation" className="studio-card space-y-3 p-4">
+      {/* 2. Aspect Ratio & Framing */}
+      <section aria-label="Framing and aspect ratio" className="studio-card space-y-3 p-4">
         <div className="flex items-center gap-2">
           <Ratio className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
-          <h3 className="text-sm font-semibold">Aspect Ratio &amp; Orientation</h3>
+          <h3 className="text-sm font-semibold">Aspect Ratio &amp; Framing</h3>
         </div>
 
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Aspect ratio">
@@ -222,274 +238,49 @@ export function VideoEditPane({
             </button>
           </div>
         )}
-
-        <div className="flex flex-wrap gap-2 border-t pt-2.5" style={{ borderColor: "var(--border-subtle)" }}>
-          <button
-            type="button"
-            onClick={() => onEditsChange({ ...edits, flip_h: !edits.flip_h })}
-            aria-pressed={Boolean(edits.flip_h)}
-            className={`flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium ${
-              edits.flip_h ? "btn-accent" : "control-surface"
-            }`}
-          >
-            <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
-            Flip Horizontal
-          </button>
-
-          <button
-            type="button"
-            onClick={rotateNext}
-            className="control-surface flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium"
-          >
-            <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-            Rotate ({edits.rotate_deg ?? 0}°)
-          </button>
-        </div>
       </section>
 
-      {/* 3. Color Grading & Filters */}
-      <section aria-label="Color grading and filters" className="studio-card space-y-3 p-4">
-        <div className="flex items-center justify-between gap-2">
+      {/* 3. Speed & Studio Voice Polish */}
+      <section aria-label="Speed and voice polish" className="studio-card grid grid-cols-1 gap-4 p-4 sm:grid-cols-2">
+        <div className="space-y-2">
           <div className="flex items-center gap-2">
-            <Palette className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
-            <h3 className="text-sm font-semibold">Color Grading &amp; Look</h3>
+            <Gauge className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
+            <h3 className="text-sm font-semibold">Playback Speed</h3>
           </div>
-          <button
-            type="button"
-            onClick={resetColor}
-            className="control-surface flex min-h-[28px] items-center gap-1 px-2 text-[11px]"
-          >
-            <RotateCcw className="h-3 w-3" aria-hidden="true" />
-            Reset
-          </button>
-        </div>
-
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Color filter presets">
-          {VIDEO_FILTER_PRESETS.map((f) => {
-            const active = (edits.filter_preset ?? "none") === f.id;
-            return (
+          <div className="flex flex-wrap gap-1.5">
+            {SPEED_OPTIONS.map((spd) => (
               <button
-                key={f.id}
+                key={spd}
                 type="button"
-                onClick={() => onEditsChange({ ...edits, filter_preset: f.id })}
-                aria-pressed={active}
-                className={`min-h-[30px] px-2.5 text-xs font-medium ${
-                  active ? "btn-accent" : "control-surface"
+                onClick={() => onEditsChange({ ...edits, speed: spd })}
+                aria-pressed={edits.speed === spd}
+                className={`font-mono-readout min-h-[30px] px-2.5 text-xs font-medium ${
+                  edits.speed === spd ? "btn-accent" : "control-surface"
                 }`}
               >
-                {f.label}
+                {spd}x
               </button>
-            );
-          })}
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div>
-            <label htmlFor="cg-bright" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
-              <span>Brightness</span>
-              <span className="font-mono-readout">{Math.round((edits.brightness ?? 0) * 100)}</span>
-            </label>
-            <StudioSlider
-              id="cg-bright"
-              ariaLabel="Brightness"
-              min={-0.3}
-              max={0.3}
-              step={0.02}
-              value={edits.brightness ?? 0}
-              onValueChange={(v) => onEditsChange({ ...edits, brightness: v })}
-            />
-          </div>
-          <div>
-            <label htmlFor="cg-contrast" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
-              <span>Contrast</span>
-              <span className="font-mono-readout">{(edits.contrast ?? 1).toFixed(2)}x</span>
-            </label>
-            <StudioSlider
-              id="cg-contrast"
-              ariaLabel="Contrast"
-              min={0.7}
-              max={1.4}
-              step={0.02}
-              value={edits.contrast ?? 1}
-              onValueChange={(v) => onEditsChange({ ...edits, contrast: v })}
-            />
-          </div>
-          <div>
-            <label htmlFor="cg-sat" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
-              <span>Saturation</span>
-              <span className="font-mono-readout">{(edits.saturation ?? 1).toFixed(2)}x</span>
-            </label>
-            <StudioSlider
-              id="cg-sat"
-              ariaLabel="Saturation"
-              min={0}
-              max={1.8}
-              step={0.05}
-              value={edits.saturation ?? 1}
-              onValueChange={(v) => onEditsChange({ ...edits, saturation: v })}
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* 4. Speed, Audio & Fades */}
-      <section aria-label="Speed, audio, and fades" className="studio-card space-y-4 p-4">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2">
-              <Gauge className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
-              <h3 className="text-sm font-semibold">Playback Speed</h3>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {SPEED_OPTIONS.map((spd) => (
-                <button
-                  key={spd}
-                  type="button"
-                  onClick={() => onEditsChange({ ...edits, speed: spd })}
-                  aria-pressed={edits.speed === spd}
-                  className={`font-mono-readout min-h-[30px] px-2.5 text-xs font-medium ${
-                    edits.speed === spd ? "btn-accent" : "control-surface"
-                  }`}
-                >
-                  {spd}x
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center gap-2">
-              {edits.mute_audio ? (
-                <VolumeX className="h-4 w-4 text-red-400" aria-hidden="true" />
-              ) : (
-                <Volume2 className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
-              )}
-              <label htmlFor="audio-gain" className="flex flex-1 justify-between text-xs font-semibold">
-                <span>Audio Gain</span>
-                <span className="font-mono-readout">
-                  {(edits.audio_gain_db ?? 0) > 0 ? "+" : ""}
-                  {(edits.audio_gain_db ?? 0).toFixed(1)} dB
-                </span>
-              </label>
-            </div>
-            <StudioSlider
-              id="audio-gain"
-              ariaLabel="Audio gain dB"
-              min={-12}
-              max={12}
-              step={0.5}
-              disabled={Boolean(edits.mute_audio)}
-              value={edits.audio_gain_db ?? 0}
-              onValueChange={(v) => onEditsChange({ ...edits, audio_gain_db: v })}
-            />
+            ))}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 border-t pt-3 sm:grid-cols-2" style={{ borderColor: "var(--border-subtle)" }}>
-          <div>
-            <label htmlFor="fade-in" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
-              <span className="inline-flex items-center gap-1">
-                <Sparkles className="h-3 w-3" aria-hidden="true" />
-                Fade In (Video &amp; Audio)
-              </span>
-              <span className="font-mono-readout">{(edits.fade_in_sec ?? 0).toFixed(1)}s</span>
-            </label>
-            <StudioSlider
-              id="fade-in"
-              ariaLabel="Fade in seconds"
-              min={0}
-              max={3}
-              step={0.1}
-              value={edits.fade_in_sec ?? 0}
-              onValueChange={(v) => onEditsChange({ ...edits, fade_in_sec: v })}
-            />
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <Mic className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
+            <h3 className="text-sm font-semibold">Studio Voice Polish</h3>
           </div>
-
-          <div>
-            <label htmlFor="fade-out" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
-              <span className="inline-flex items-center gap-1">
-                <Sparkles className="h-3 w-3" aria-hidden="true" />
-                Fade Out (Video &amp; Audio)
-              </span>
-              <span className="font-mono-readout">{(edits.fade_out_sec ?? 0).toFixed(1)}s</span>
-            </label>
-            <StudioSlider
-              id="fade-out"
-              ariaLabel="Fade out seconds"
-              min={0}
-              max={3}
-              step={0.1}
-              value={edits.fade_out_sec ?? 0}
-              onValueChange={(v) => onEditsChange({ ...edits, fade_out_sec: v })}
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-5 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
-          <div className="flex items-center gap-2.5 text-xs">
+          <div className="flex min-h-[30px] items-center gap-2.5 text-xs">
             <StudioSwitch
               id="voice-enhance-switch"
               checked={edits.voice_enhance}
               onCheckedChange={(checked) => onEditsChange({ ...edits, voice_enhance: checked })}
             />
-            <label htmlFor="voice-enhance-switch" className="inline-flex items-center gap-1">
-              <Mic className="h-3.5 w-3.5" aria-hidden="true" />
-              Studio Voice Polish
-            </label>
-          </div>
-
-          <div className="flex items-center gap-2.5 text-xs">
-            <StudioSwitch
-              id="mute-audio-switch"
-              checked={Boolean(edits.mute_audio)}
-              onCheckedChange={(checked) => onEditsChange({ ...edits, mute_audio: checked })}
-            />
-            <label htmlFor="mute-audio-switch">Mute Original Audio</label>
+            <label htmlFor="voice-enhance-switch">Reduce mic noise &amp; normalize volume</label>
           </div>
         </div>
       </section>
 
-      {/* 5. Brand Watermark */}
-      <section aria-label="Brand watermark" className="studio-card space-y-3 p-4">
-        <div className="flex items-center gap-2">
-          <Type className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
-          <div>
-            <h3 className="text-sm font-semibold">Brand Watermark</h3>
-            <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-              Add your channel handle or app name directly on the exported video.
-            </p>
-          </div>
-        </div>
-
-        <input
-          type="text"
-          aria-label="Watermark text"
-          value={edits.watermark_text ?? ""}
-          onChange={(e) => onEditsChange({ ...edits, watermark_text: e.target.value })}
-          placeholder="Example: @clipcontext or Demo v1.0"
-          className="field-input min-h-[36px] w-full px-3 text-xs"
-        />
-
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Watermark position">
-          {WATERMARK_POSITIONS.map((pos) => (
-            <button
-              key={pos.id}
-              type="button"
-              onClick={() => onEditsChange({ ...edits, watermark_position: pos.id })}
-              aria-pressed={(edits.watermark_position ?? "top_right") === pos.id}
-              className={`min-h-[28px] px-2.5 text-[11px] font-medium ${
-                (edits.watermark_position ?? "top_right") === pos.id
-                  ? "btn-accent"
-                  : "control-surface"
-              }`}
-            >
-              {pos.label}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* 6. Privacy Blur / Redact Boxes */}
+      {/* 4. Privacy Blur / Redact Boxes */}
       <section aria-label="Privacy blur boxes" className="studio-card space-y-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -544,7 +335,264 @@ export function VideoEditPane({
         )}
       </section>
 
-      {/* 7. Timeline Bookmark Markers */}
+      {/* 5. Collapsible More Video Polish (keeps beginner UI clean & calm) */}
+      <section aria-label="More video polish options" className="studio-card overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setMoreOpen((v) => !v)}
+          aria-expanded={moreOpen}
+          className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-sm font-semibold transition-colors hover:bg-[var(--bg-elevated)]"
+        >
+          <span className="flex items-center gap-2">
+            <SlidersHorizontal className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
+            More Video Polish (Color, Fades, Flip/Rotate, Watermark, Audio)
+            {activePolishCount > 0 && (
+              <span
+                className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
+              >
+                {activePolishCount} active
+              </span>
+            )}
+          </span>
+          {moreOpen ? (
+            <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+          ) : (
+            <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+          )}
+        </button>
+
+        {moreOpen && (
+          <div className="space-y-5 border-t p-4" style={{ borderColor: "var(--border-subtle)" }}>
+            {/* Orientation */}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onEditsChange({ ...edits, flip_h: !edits.flip_h })}
+                aria-pressed={Boolean(edits.flip_h)}
+                className={`flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium ${
+                  edits.flip_h ? "btn-accent" : "control-surface"
+                }`}
+              >
+                <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Flip Horizontal
+              </button>
+
+              <button
+                type="button"
+                onClick={rotateNext}
+                className="control-surface flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium"
+              >
+                <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Rotate ({edits.rotate_deg ?? 0}°)
+              </button>
+            </div>
+
+            {/* Color Grading */}
+            <div className="space-y-3 border-t pt-4" style={{ borderColor: "var(--border-subtle)" }}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold">
+                  <Palette className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
+                  Color Grading &amp; Look
+                </div>
+                <button
+                  type="button"
+                  onClick={resetColor}
+                  className="control-surface flex min-h-[26px] items-center gap-1 px-2 text-[11px]"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  Reset
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {VIDEO_FILTER_PRESETS.map((f) => {
+                  const active = (edits.filter_preset ?? "none") === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => onEditsChange({ ...edits, filter_preset: f.id })}
+                      aria-pressed={active}
+                      className={`min-h-[28px] px-2.5 text-xs font-medium ${
+                        active ? "btn-accent" : "control-surface"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="cg-bright" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
+                    <span>Brightness</span>
+                    <span className="font-mono-readout">{Math.round((edits.brightness ?? 0) * 100)}</span>
+                  </label>
+                  <StudioSlider
+                    id="cg-bright"
+                    ariaLabel="Brightness"
+                    min={-0.3}
+                    max={0.3}
+                    step={0.02}
+                    value={edits.brightness ?? 0}
+                    onValueChange={(v) => onEditsChange({ ...edits, brightness: v })}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cg-contrast" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
+                    <span>Contrast</span>
+                    <span className="font-mono-readout">{(edits.contrast ?? 1).toFixed(2)}x</span>
+                  </label>
+                  <StudioSlider
+                    id="cg-contrast"
+                    ariaLabel="Contrast"
+                    min={0.7}
+                    max={1.4}
+                    step={0.02}
+                    value={edits.contrast ?? 1}
+                    onValueChange={(v) => onEditsChange({ ...edits, contrast: v })}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cg-sat" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
+                    <span>Saturation</span>
+                    <span className="font-mono-readout">{(edits.saturation ?? 1).toFixed(2)}x</span>
+                  </label>
+                  <StudioSlider
+                    id="cg-sat"
+                    ariaLabel="Saturation"
+                    min={0}
+                    max={1.8}
+                    step={0.05}
+                    value={edits.saturation ?? 1}
+                    onValueChange={(v) => onEditsChange({ ...edits, saturation: v })}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Audio Gain, Mute & Fades */}
+            <div className="space-y-3 border-t pt-4" style={{ borderColor: "var(--border-subtle)" }}>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="audio-gain" className="mb-1 flex items-center justify-between text-xs font-semibold">
+                    <span className="inline-flex items-center gap-1.5">
+                      {edits.mute_audio ? (
+                        <VolumeX className="h-3.5 w-3.5 text-red-400" aria-hidden="true" />
+                      ) : (
+                        <Volume2 className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
+                      )}
+                      Audio Gain
+                    </span>
+                    <span className="font-mono-readout">
+                      {(edits.audio_gain_db ?? 0) > 0 ? "+" : ""}
+                      {(edits.audio_gain_db ?? 0).toFixed(1)} dB
+                    </span>
+                  </label>
+                  <StudioSlider
+                    id="audio-gain"
+                    ariaLabel="Audio gain dB"
+                    min={-12}
+                    max={12}
+                    step={0.5}
+                    disabled={Boolean(edits.mute_audio)}
+                    value={edits.audio_gain_db ?? 0}
+                    onValueChange={(v) => onEditsChange({ ...edits, audio_gain_db: v })}
+                  />
+                </div>
+
+                <div className="flex items-end pb-0.5">
+                  <div className="flex items-center gap-2.5 text-xs">
+                    <StudioSwitch
+                      id="mute-audio-switch"
+                      checked={Boolean(edits.mute_audio)}
+                      onCheckedChange={(checked) => onEditsChange({ ...edits, mute_audio: checked })}
+                    />
+                    <label htmlFor="mute-audio-switch">Mute Original Audio</label>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="fade-in" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
+                    <span className="inline-flex items-center gap-1">
+                      <Sparkles className="h-3 w-3" aria-hidden="true" />
+                      Fade In
+                    </span>
+                    <span className="font-mono-readout">{(edits.fade_in_sec ?? 0).toFixed(1)}s</span>
+                  </label>
+                  <StudioSlider
+                    id="fade-in"
+                    ariaLabel="Fade in seconds"
+                    min={0}
+                    max={3}
+                    step={0.1}
+                    value={edits.fade_in_sec ?? 0}
+                    onValueChange={(v) => onEditsChange({ ...edits, fade_in_sec: v })}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="fade-out" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
+                    <span className="inline-flex items-center gap-1">
+                      <Sparkles className="h-3 w-3" aria-hidden="true" />
+                      Fade Out
+                    </span>
+                    <span className="font-mono-readout">{(edits.fade_out_sec ?? 0).toFixed(1)}s</span>
+                  </label>
+                  <StudioSlider
+                    id="fade-out"
+                    ariaLabel="Fade out seconds"
+                    min={0}
+                    max={3}
+                    step={0.1}
+                    value={edits.fade_out_sec ?? 0}
+                    onValueChange={(v) => onEditsChange({ ...edits, fade_out_sec: v })}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Watermark */}
+            <div className="space-y-2.5 border-t pt-4" style={{ borderColor: "var(--border-subtle)" }}>
+              <div className="flex items-center gap-2 text-xs font-semibold">
+                <Type className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
+                Brand Watermark
+              </div>
+              <input
+                type="text"
+                aria-label="Watermark text"
+                value={edits.watermark_text ?? ""}
+                onChange={(e) => onEditsChange({ ...edits, watermark_text: e.target.value })}
+                placeholder="Example: @clipcontext or Demo v1.0"
+                className="field-input min-h-[34px] w-full px-3 text-xs"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {WATERMARK_POSITIONS.map((pos) => (
+                  <button
+                    key={pos.id}
+                    type="button"
+                    onClick={() => onEditsChange({ ...edits, watermark_position: pos.id })}
+                    aria-pressed={(edits.watermark_position ?? "top_right") === pos.id}
+                    className={`min-h-[28px] px-2.5 text-[11px] font-medium ${
+                      (edits.watermark_position ?? "top_right") === pos.id
+                        ? "btn-accent"
+                        : "control-surface"
+                    }`}
+                  >
+                    {pos.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Timeline Markers list (only shown when markers exist) */}
       {markers.length > 0 && (
         <section aria-label="Timeline markers" className="studio-card space-y-2.5 p-4">
           <div className="flex items-center gap-2">

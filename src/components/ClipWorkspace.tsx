@@ -40,6 +40,10 @@ import { VideoStage } from "./VideoStage";
 
 export type StudioTab = "transcript" | "style" | "edit" | "export" | "notes";
 
+// Cache extracted waveform peaks in memory so switching clips skips spawning FFmpeg repeatedly.
+const waveformCache = new Map<string, number[]>();
+const MAX_WAVEFORM_CACHE = 30;
+
 interface ClipWorkspaceProps {
   clip: ClipRecord | null;
   loading: boolean;
@@ -153,9 +157,20 @@ export function ClipWorkspace({
     setNotes(clip.notes);
     hydrate(clip.id, clip.edits, clip.duration_ms);
 
+    const cached = waveformCache.get(clip.id);
+    if (cached) {
+      setWaveform(cached);
+      return;
+    }
+
     let cancelled = false;
     void getClipWaveform(clip.id, 240)
       .then((peaks) => {
+        if (waveformCache.size >= MAX_WAVEFORM_CACHE) {
+          const oldest = waveformCache.keys().next().value;
+          if (oldest) waveformCache.delete(oldest);
+        }
+        waveformCache.set(clip.id, peaks);
         if (!cancelled) setWaveform(peaks);
       })
       .catch(() => undefined);

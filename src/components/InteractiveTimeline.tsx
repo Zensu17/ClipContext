@@ -8,7 +8,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { memo, useRef, useState } from "react";
+import { memo, useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatDuration, formatTimestamp } from "../lib/format";
 import { useEditorStore } from "../store/useEditorStore";
@@ -31,6 +31,54 @@ interface InteractiveTimelineProps {
   onUndo: () => void;
   onRedo: () => void;
 }
+
+const KeepRangesTrack = memo(function KeepRangesTrack({
+  keepRanges,
+  safeDur,
+  removeTooltip,
+  onRemoveRange,
+}: {
+  keepRanges: KeepRange[];
+  safeDur: number;
+  removeTooltip: string;
+  onRemoveRange: (index: number) => void;
+}) {
+  return (
+    <div className="absolute inset-x-0 top-1 h-8">
+      {keepRanges.map((r, idx) => {
+        const left = (r.start_ms / safeDur) * 100;
+        const width = Math.max(0.6, ((r.end_ms - r.start_ms) / safeDur) * 100);
+        return (
+          <div
+            key={`${r.start_ms}-${r.end_ms}-${idx}`}
+            className="group absolute inset-y-0 flex items-center justify-end overflow-hidden rounded-[5px] border"
+            style={{
+              left: `${left}%`,
+              width: `${width}%`,
+              backgroundColor: "var(--accent-soft)",
+              borderColor: "var(--accent)",
+            }}
+          >
+            {keepRanges.length > 1 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRemoveRange(idx);
+                }}
+                aria-label={`Remove segment ${idx + 1}`}
+                title={removeTooltip}
+                className="mr-0.5 flex h-5 w-5 items-center justify-center rounded bg-black/70 text-white opacity-90 hover:bg-red-700"
+              >
+                <Trash2 className="h-3 w-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+});
 
 const WaveformSvg = memo(function WaveformSvg({ waveform }: { waveform: number[] }) {
   if (waveform.length === 0) return null;
@@ -60,6 +108,97 @@ const WaveformSvg = memo(function WaveformSvg({ waveform }: { waveform: number[]
   );
 });
 
+const CaptionsTrack = memo(function CaptionsTrack({
+  segments,
+  safeDur,
+}: {
+  segments: TranscriptSegment[];
+  safeDur: number;
+}) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-4 h-2.5">
+      {segments.map((s, idx) => {
+        const left = (s.start_ms / safeDur) * 100;
+        const width = Math.max(0.35, ((s.end_ms - s.start_ms) / safeDur) * 100);
+        return (
+          <div
+            key={`${s.start_ms}-${idx}`}
+            className="absolute inset-y-0 rounded-sm"
+            style={{
+              left: `${left}%`,
+              width: `${width}%`,
+              backgroundColor: "#60a5fa",
+              opacity: 0.72,
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+});
+
+const BlurTrack = memo(function BlurTrack({
+  blurRegions,
+  safeDur,
+}: {
+  blurRegions: BlurRegion[];
+  safeDur: number;
+}) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-1 h-2">
+      {blurRegions.map((b) => {
+        const left = (b.start_ms / safeDur) * 100;
+        const width = Math.max(0.5, ((b.end_ms - b.start_ms) / safeDur) * 100);
+        return (
+          <div
+            key={b.id}
+            className="absolute inset-y-0 rounded-sm"
+            style={{
+              left: `${left}%`,
+              width: `${width}%`,
+              backgroundColor: "#fbbf24",
+              opacity: 0.85,
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+});
+
+const MarkersTrack = memo(function MarkersTrack({
+  markers,
+  safeDur,
+  onSeekMs,
+}: {
+  markers: TimelineMarker[];
+  safeDur: number;
+  onSeekMs: (ms: number) => void;
+}) {
+  if (markers.length === 0) return null;
+  return (
+    <>
+      {markers.map((m) => {
+        const left = Math.max(0, Math.min(100, (m.time_ms / safeDur) * 100));
+        return (
+          <button
+            key={m.id}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSeekMs(m.time_ms);
+            }}
+            title={`${m.label} (${formatTimestamp(m.time_ms)})`}
+            aria-label={`Jump to ${m.label}`}
+            className="absolute top-0 z-10 h-3 w-3 -translate-x-1/2 rotate-45 rounded-[2px] border border-white/80 bg-purple-500 shadow"
+            style={{ left: `${left}%` }}
+          />
+        );
+      })}
+    </>
+  );
+});
+
 const PlayheadTimecode = memo(function PlayheadTimecode({ safeDur }: { safeDur: number }) {
   const playheadMs = useEditorStore((s) => s.playheadMs);
   return (
@@ -74,7 +213,7 @@ const PlayheadLine = memo(function PlayheadLine({ safeDur }: { safeDur: number }
   const pct = Math.max(0, Math.min(100, (playheadMs / safeDur) * 100));
   return (
     <div
-      className="pointer-events-none absolute inset-y-0 w-0.5 will-change-transform"
+      className="pointer-events-none absolute inset-y-0 w-0.5"
       style={{
         left: `${pct}%`,
         backgroundColor: "var(--text-primary)",
@@ -107,9 +246,10 @@ export function InteractiveTimeline({
 }: InteractiveTimelineProps) {
   const { t } = useTranslation();
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const hoverRef = useRef<HTMLDivElement | null>(null);
+  const hoverLabelRef = useRef<HTMLSpanElement | null>(null);
   const [zoom, setZoom] = useState(1);
-  const [scrubbing, setScrubbing] = useState(false);
-  const [hoverInfo, setHoverInfo] = useState<{ pct: number; ms: number } | null>(null);
+  const scrubbingRef = useRef(false);
 
   const safeDur = Math.max(100, durationMs);
   const keptTotalMs = keepRanges.reduce(
@@ -117,26 +257,50 @@ export function InteractiveTimeline({
     0,
   );
 
-  const seekFromClientX = (clientX: number) => {
-    const el = trackRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-    onSeekMs(Math.round(ratio * safeDur));
-  };
+  const seekFromClientX = useCallback(
+    (clientX: number) => {
+      const el = trackRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+      onSeekMs(Math.round(ratio * safeDur));
+    },
+    [onSeekMs, safeDur],
+  );
+
+  // Update hover ghost directly on DOM nodes so moving the mouse causes ZERO React re-renders.
+  const updateHoverIndicator = useCallback(
+    (clientX: number | null) => {
+      const line = hoverRef.current;
+      const label = hoverLabelRef.current;
+      const el = trackRef.current;
+      if (!line || !label || !el || clientX === null || scrubbingRef.current) {
+        if (line) line.style.opacity = "0";
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+      line.style.left = `${ratio * 100}%`;
+      line.style.opacity = "1";
+      label.textContent = formatTimestamp(Math.round(ratio * safeDur));
+    },
+    [safeDur],
+  );
 
   return (
     <section
       data-tour="timeline"
       aria-label="Interactive video timeline"
-      className="studio-card space-y-2.5 p-3"
+      className="studio-card shrink-0 space-y-2.5 p-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="font-semibold">{t("timeline.title")}</span>
           <PlayheadTimecode safeDur={safeDur} />
           <span className="font-mono-readout" style={{ color: "var(--text-secondary)" }}>
-            · {keepRanges.length} {keepRanges.length === 1 ? t("timeline.parts") : t("timeline.partsPlural")} ({formatDuration(keptTotalMs)})
+            · {keepRanges.length}{" "}
+            {keepRanges.length === 1 ? t("timeline.parts") : t("timeline.partsPlural")} (
+            {formatDuration(keptTotalMs)})
           </span>
         </div>
 
@@ -203,7 +367,10 @@ export function InteractiveTimeline({
             >
               <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
-            <span className="font-mono-readout w-8 text-center text-[11px]" style={{ color: "var(--text-secondary)" }}>
+            <span
+              className="font-mono-readout w-8 text-center text-[11px]"
+              style={{ color: "var(--text-secondary)" }}
+            >
               {zoom.toFixed(1)}x
             </span>
             <button
@@ -225,21 +392,24 @@ export function InteractiveTimeline({
           onPointerDown={(e) => {
             if ((e.target as HTMLElement).closest("button")) return;
             e.currentTarget.setPointerCapture(e.pointerId);
-            setScrubbing(true);
+            scrubbingRef.current = true;
+            updateHoverIndicator(null);
             seekFromClientX(e.clientX);
           }}
           onPointerMove={(e) => {
-            const el = trackRef.current;
-            if (el) {
-              const rect = el.getBoundingClientRect();
-              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-              setHoverInfo({ pct: ratio * 100, ms: Math.round(ratio * safeDur) });
+            if (scrubbingRef.current) {
+              seekFromClientX(e.clientX);
+            } else {
+              updateHoverIndicator(e.clientX);
             }
-            if (scrubbing) seekFromClientX(e.clientX);
           }}
-          onPointerLeave={() => setHoverInfo(null)}
-          onPointerUp={() => setScrubbing(false)}
-          onPointerCancel={() => setScrubbing(false)}
+          onPointerLeave={() => updateHoverIndicator(null)}
+          onPointerUp={() => {
+            scrubbingRef.current = false;
+          }}
+          onPointerCancel={() => {
+            scrubbingRef.current = false;
+          }}
           className="relative h-[86px] cursor-pointer select-none overflow-hidden rounded-[8px] border"
           style={{
             width: `${zoom * 100}%`,
@@ -248,119 +418,35 @@ export function InteractiveTimeline({
             borderColor: "var(--border-subtle)",
           }}
         >
-          {/* Kept segments track */}
-          <div className="absolute inset-x-0 top-1 h-8">
-            {keepRanges.map((r, idx) => {
-              const left = (r.start_ms / safeDur) * 100;
-              const width = Math.max(0.6, ((r.end_ms - r.start_ms) / safeDur) * 100);
-              return (
-                <div
-                  key={`${r.start_ms}-${r.end_ms}-${idx}`}
-                  className="group absolute inset-y-0 flex items-center justify-end overflow-hidden rounded-[5px] border"
-                  style={{
-                    left: `${left}%`,
-                    width: `${width}%`,
-                    backgroundColor: "var(--accent-soft)",
-                    borderColor: "var(--accent)",
-                  }}
-                >
-                  {keepRanges.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemoveRange(idx);
-                      }}
-                      aria-label={`Remove segment ${idx + 1}`}
-                      title={t("timeline.removeTooltip")}
-                      className="mr-0.5 flex h-5 w-5 items-center justify-center rounded bg-black/70 text-white opacity-90 hover:bg-red-700"
-                    >
-                      <Trash2 className="h-3 w-3" aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
+          <KeepRangesTrack
+            keepRanges={keepRanges}
+            safeDur={safeDur}
+            removeTooltip={t("timeline.removeTooltip")}
+            onRemoveRange={onRemoveRange}
+          />
           <WaveformSvg waveform={waveform} />
+          <CaptionsTrack segments={segments} safeDur={safeDur} />
+          <BlurTrack blurRegions={blurRegions} safeDur={safeDur} />
+          <MarkersTrack markers={markers} safeDur={safeDur} onSeekMs={onSeekMs} />
 
-          {/* Captions track */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 h-2.5">
-            {segments.map((s, idx) => {
-              const left = (s.start_ms / safeDur) * 100;
-              const width = Math.max(0.35, ((s.end_ms - s.start_ms) / safeDur) * 100);
-              return (
-                <div
-                  key={`${s.start_ms}-${idx}`}
-                  className="absolute inset-y-0 rounded-sm"
-                  style={{
-                    left: `${left}%`,
-                    width: `${width}%`,
-                    backgroundColor: "#60a5fa",
-                    opacity: 0.72,
-                  }}
-                />
-              );
-            })}
+          {/* Zero-rerender DOM hover indicator */}
+          <div
+            ref={hoverRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 z-10 w-px bg-white/40"
+            style={{ left: "0%", opacity: 0 }}
+          >
+            <span
+              ref={hoverLabelRef}
+              className="font-mono-readout absolute top-0.5 left-1 rounded bg-black/80 px-1 py-0.5 text-[9px] whitespace-nowrap text-white"
+            />
           </div>
-
-          {/* Blur region markers */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-1 h-2">
-            {blurRegions.map((b) => {
-              const left = (b.start_ms / safeDur) * 100;
-              const width = Math.max(0.5, ((b.end_ms - b.start_ms) / safeDur) * 100);
-              return (
-                <div
-                  key={b.id}
-                  className="absolute inset-y-0 rounded-sm"
-                  style={{
-                    left: `${left}%`,
-                    width: `${width}%`,
-                    backgroundColor: "#fbbf24",
-                    opacity: 0.85,
-                  }}
-                />
-              );
-            })}
-          </div>
-
-          {/* Bookmark marker pins */}
-          {markers.map((m) => {
-            const left = Math.max(0, Math.min(100, (m.time_ms / safeDur) * 100));
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSeekMs(m.time_ms);
-                }}
-                title={`${m.label} (${formatTimestamp(m.time_ms)})`}
-                aria-label={`Jump to ${m.label}`}
-                className="absolute top-0 z-10 h-3 w-3 -translate-x-1/2 rotate-45 rounded-[2px] border border-white/80 bg-purple-500 shadow"
-                style={{ left: `${left}%` }}
-              />
-            );
-          })}
-
-          {hoverInfo && !scrubbing && (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 z-10 w-px bg-white/40"
-              style={{ left: `${hoverInfo.pct}%` }}
-            >
-              <span className="font-mono-readout absolute top-0.5 left-1 rounded bg-black/80 px-1 py-0.5 text-[9px] whitespace-nowrap text-white">
-                {formatTimestamp(hoverInfo.ms)}
-              </span>
-            </div>
-          )}
 
           <PlayheadLine safeDur={safeDur} />
         </div>
       </div>
 
-      {/* Color-coded legend for beginners */}
+      {/* Color-coded legend */}
       <div
         className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]"
         style={{ color: "var(--text-secondary)" }}
@@ -380,11 +466,17 @@ export function InteractiveTimeline({
           {t("timeline.legendAudio")}
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: "#60a5fa" }} />
+          <span
+            className="inline-block h-2.5 w-2.5 rounded-sm"
+            style={{ backgroundColor: "#60a5fa" }}
+          />
           {t("timeline.legendCaptions")}
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: "#fbbf24" }} />
+          <span
+            className="inline-block h-2.5 w-2.5 rounded-sm"
+            style={{ backgroundColor: "#fbbf24" }}
+          />
           {t("timeline.legendBlur")}
         </span>
         <span className="inline-flex items-center gap-1.5">

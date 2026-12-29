@@ -22,8 +22,8 @@ export function resolveAssetUrl(filePath: string | null): string | null {
   return convertFileSrc(filePath);
 }
 
-export async function getEnvironmentStatus(): Promise<EnvironmentStatus> {
-  return invoke<EnvironmentStatus>("get_environment_status");
+export async function getEnvironmentStatus(forceRefresh = false): Promise<EnvironmentStatus> {
+  return invoke<EnvironmentStatus>("get_environment_status", { forceRefresh });
 }
 
 export async function getPerformanceConfig(): Promise<PerformanceConfigBundle> {

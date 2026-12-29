@@ -1,7 +1,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Upload } from "lucide-react";
 import { MotionConfig } from "motion/react";
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Group, Panel, Separator } from "react-resizable-panels";
 import { Toaster, toast } from "sonner";
@@ -73,9 +73,33 @@ function readInitialSubtitleStyle(): SubtitleStyle {
   }
 }
 
+function useIsDesktop(): boolean {
+  const [isDesktop, setIsDesktop] = useState(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return true;
+    }
+    return window.matchMedia("(min-width: 1024px)").matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  return isDesktop;
+}
+
 export function App() {
   const { t, i18n } = useTranslation();
   const inTauri = isTauriRuntime();
+  const isDesktop = useIsDesktop();
+  const selectedClipRef = useRef<ClipRecord | null>(null);
   const [theme, setTheme] = useState<"dark" | "light">(readInitialTheme);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(readInitialSubtitleStyle);
   const [activeTab, setActiveTab] = useState<StudioTab>("transcript");
@@ -180,28 +204,37 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const refreshEnv = useCallback(async () => {
-    if (!inTauri) return;
-    setEnvLoading(true);
-    setEnvError(null);
-    try {
-      const status = await getEnvironmentStatus();
-      setEnv(status);
-    } catch (err) {
-      setEnvError(String(err));
-    } finally {
-      setEnvLoading(false);
-    }
-  }, [inTauri]);
+  useEffect(() => {
+    selectedClipRef.current = selectedClip;
+  }, [selectedClip]);
+
+  const refreshEnv = useCallback(
+    async (forceRefresh = false) => {
+      if (!inTauri) return;
+      setEnvLoading(true);
+      setEnvError(null);
+      try {
+        const status = await getEnvironmentStatus(forceRefresh);
+        setEnv(status);
+      } catch (err) {
+        setEnvError(String(err));
+      } finally {
+        setEnvLoading(false);
+      }
+    },
+    [inTauri],
+  );
 
   const refreshClips = useCallback(
-    async (query: string, tag: string | null) => {
+    async (query: string, tag: string | null, silent = false) => {
       if (!inTauri) {
         setListLoading(false);
         return;
       }
-      setListLoading(true);
-      setListError(null);
+      if (!silent) {
+        setListLoading(true);
+        setListError(null);
+      }
       try {
         const [filtered, full] = await Promise.all([
           listClips(query, tag ?? undefined),
@@ -210,9 +243,9 @@ export function App() {
         setClips(filtered);
         setAllClipsForTags(full);
       } catch (err) {
-        setListError(String(err));
+        if (!silent) setListError(String(err));
       } finally {
-        setListLoading(false);
+        if (!silent) setListLoading(false);
       }
     },
     [inTauri],
@@ -262,11 +295,15 @@ export function App() {
   useEffect(() => {
     if (!inTauri) return;
     const onFocus = () => {
-      void refreshClips(searchQuery, activeTag);
+      void refreshClips(searchQuery, activeTag, true);
       if (selectedId) {
         void getClip(selectedId)
           .then((record) => {
-            if (record) setSelectedClip(record);
+            if (!record) return;
+            const prev = selectedClipRef.current;
+            if (!prev || prev.id !== record.id || prev.updated_at !== record.updated_at) {
+              setSelectedClip(record);
+            }
           })
           .catch(() => undefined);
       }
@@ -696,31 +733,32 @@ export function App() {
           onCancel={() => setRecorderOpen(false)}
         />
 
-        {/* Desktop resizable split layout */}
-        <div className="hidden min-h-0 flex-1 lg:flex">
-          {desktopSidebarOpen ? (
-            <Group orientation="horizontal" className="h-full w-full">
-              <Panel defaultSize="24%" minSize="18%" maxSize="36%">
-                {sidebarNode}
-              </Panel>
-              <Separator
-                className="w-1.5 cursor-col-resize transition-colors hover:bg-[var(--accent)]"
-                style={{ backgroundColor: "transparent" }}
-              />
-              <Panel minSize="55%">
-                <div className="flex h-full min-h-0 flex-col">{workspaceNode}</div>
-              </Panel>
-            </Group>
-          ) : (
-            <div className="flex h-full min-h-0 w-full flex-col">{workspaceNode}</div>
-          )}
-        </div>
-
-        {/* Mobile/tablet stacked layout */}
-        <div className="flex min-h-0 flex-1 flex-col lg:hidden">
-          {sidebarNode}
-          {workspaceNode}
-        </div>
+        {/* Single-mount responsive layout: NEVER mount sidebarNode/workspaceNode twice */}
+        {isDesktop ? (
+          <div className="flex min-h-0 flex-1">
+            {desktopSidebarOpen ? (
+              <Group orientation="horizontal" className="h-full w-full">
+                <Panel defaultSize="24%" minSize="18%" maxSize="36%">
+                  {sidebarNode}
+                </Panel>
+                <Separator
+                  className="w-1.5 cursor-col-resize transition-colors hover:bg-[var(--accent)]"
+                  style={{ backgroundColor: "transparent" }}
+                />
+                <Panel minSize="55%">
+                  <div className="flex h-full min-h-0 flex-col">{workspaceNode}</div>
+                </Panel>
+              </Group>
+            ) : (
+              <div className="flex h-full min-h-0 w-full flex-col">{workspaceNode}</div>
+            )}
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {sidebarNode}
+            {workspaceNode}
+          </div>
+        )}
 
         <EnvironmentDrawer
           open={envOpen}
@@ -729,7 +767,7 @@ export function App() {
           error={envError}
           env={env}
           inTauri={inTauri}
-          onRefresh={() => void refreshEnv()}
+          onRefresh={() => void refreshEnv(true)}
           onSaveSettings={handleSavePerformanceSettings}
           onOpenDataDir={(dir) => void handleOpenPath(dir)}
           onClose={() => setEnvOpen(false)}

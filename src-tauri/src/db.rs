@@ -1,4 +1,4 @@
-use crate::hardware::PerformanceSettings;
+use crate::hardware::{HardwareProfile, PerformanceSettings};
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -556,6 +556,19 @@ impl Database {
         self.set_setting("performance_settings", &json)
     }
 
+    pub fn load_cached_hardware_profile(&self) -> Result<Option<HardwareProfile>, String> {
+        let Some(raw) = self.get_setting("hardware_profile_v2")? else {
+            return Ok(None);
+        };
+        Ok(serde_json::from_str(&raw).ok())
+    }
+
+    pub fn save_cached_hardware_profile(&self, hw: &HardwareProfile) -> Result<(), String> {
+        let json = serde_json::to_string(hw)
+            .map_err(|e| format!("Failed to serialize hardware profile: {}", e))?;
+        self.set_setting("hardware_profile_v2", &json)
+    }
+
     pub fn delete_clip(&self, id: &str) -> Result<DeletedClipPaths, String> {
         let conn = self.conn.lock().map_err(|_| "Database lock poisoned".to_string())?;
         let tx = conn
@@ -768,5 +781,25 @@ mod tests {
         };
         let saved = db.update_clip_edits("clip-edit", &plan).expect("save edits");
         assert_eq!(saved.edits, plan);
+    }
+
+    #[test]
+    fn caches_hardware_profile_roundtrip() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        assert!(db.load_cached_hardware_profile().expect("empty").is_none());
+        let hw = HardwareProfile {
+            logical_cores: 8,
+            total_ram_gb: 16.0,
+            available_encoders: vec!["libx264".to_string()],
+            preferred_encoder: "libx264".to_string(),
+            recommended_tier: "balanced".to_string(),
+            cuda_whisper_ready: false,
+            cached_whisper_models: vec!["small".to_string()],
+        };
+        db.save_cached_hardware_profile(&hw).expect("save hw");
+        assert_eq!(
+            db.load_cached_hardware_profile().expect("reload hw"),
+            Some(hw)
+        );
     }
 }

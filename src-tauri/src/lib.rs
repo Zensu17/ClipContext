@@ -16,8 +16,8 @@ use ffmpeg::{
     stop_recording as finish_recording, target_dimensions, FfmpegStatus, RecordingSession,
 };
 use hardware::{
-    detect_hardware_profile, resolve_runtime_config, EffectiveRuntimeConfig, HardwareProfile,
-    PerformanceConfigBundle, PerformanceSettings,
+    detect_cached_whisper_models, detect_hardware_profile, resolve_runtime_config,
+    EffectiveRuntimeConfig, HardwareProfile, PerformanceConfigBundle, PerformanceSettings,
 };
 use paths::AppPaths;
 use serde::{Deserialize, Serialize};
@@ -83,20 +83,35 @@ pub struct RecordingStatus {
     pub started_at_ms: Option<i64>,
 }
 
-async fn resolve_hardware_cached(state: &State<'_, AppState>) -> Result<HardwareProfile, String> {
-    if let Some(hw) = state
-        .hardware
-        .lock()
-        .map_err(|_| "Hardware lock poisoned".to_string())?
-        .clone()
-    {
-        return Ok(hw);
+async fn resolve_hardware_cached(
+    state: &State<'_, AppState>,
+    force_refresh: bool,
+) -> Result<HardwareProfile, String> {
+    if !force_refresh {
+        if let Some(hw) = state
+            .hardware
+            .lock()
+            .map_err(|_| "Hardware lock poisoned".to_string())?
+            .clone()
+        {
+            return Ok(hw);
+        }
+
+        if let Some(cached) = state.db.load_cached_hardware_profile()? {
+            let mut guard = state
+                .hardware
+                .lock()
+                .map_err(|_| "Hardware lock poisoned".to_string())?;
+            *guard = Some(cached.clone());
+            return Ok(cached);
+        }
     }
 
     let hw = tauri::async_runtime::spawn_blocking(detect_hardware_profile)
         .await
         .map_err(|e| format!("Hardware detection task failed: {}", e))?;
 
+    let _ = state.db.save_cached_hardware_profile(&hw);
     let mut guard = state
         .hardware
         .lock()
@@ -106,7 +121,7 @@ async fn resolve_hardware_cached(state: &State<'_, AppState>) -> Result<Hardware
 }
 
 async fn resolve_effective_config(state: &State<'_, AppState>) -> Result<PerformanceConfigBundle, String> {
-    let hardware = resolve_hardware_cached(state).await?;
+    let hardware = resolve_hardware_cached(state, false).await?;
     let settings = state.db.load_performance_settings()?;
     let effective = resolve_runtime_config(&hardware, &settings);
     Ok(PerformanceConfigBundle {
@@ -131,10 +146,16 @@ async fn save_performance_settings(
 }
 
 #[tauri::command]
-async fn get_environment_status(state: State<'_, AppState>) -> Result<EnvironmentStatus, String> {
+async fn get_environment_status(
+    force_refresh: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<EnvironmentStatus, String> {
     let data_dir = state.paths.root.to_string_lossy().to_string();
     let db_path = state.paths.db_path.to_string_lossy().to_string();
-    let bundle = resolve_effective_config(&state).await?;
+    let mut hardware = resolve_hardware_cached(&state, force_refresh.unwrap_or(false)).await?;
+    hardware.cached_whisper_models = detect_cached_whisper_models();
+    let settings = state.db.load_performance_settings()?;
+    let effective = resolve_runtime_config(&hardware, &settings);
 
     let (ffmpeg, audio_devices, stt) = tauri::async_runtime::spawn_blocking(move || {
         (check_ffmpeg(), list_audio_devices(), detect_stt_engine())
@@ -148,9 +169,9 @@ async fn get_environment_status(state: State<'_, AppState>) -> Result<Environmen
         ffmpeg,
         audio_devices,
         stt,
-        hardware: bundle.hardware,
-        settings: bundle.settings,
-        effective: bundle.effective,
+        hardware,
+        settings,
+        effective,
     })
 }
 

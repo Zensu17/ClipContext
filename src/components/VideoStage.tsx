@@ -16,10 +16,11 @@ import {
   VolumeX,
 } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { formatDuration, formatTimestamp } from "../lib/format";
+import { resolvePlaybackSkip, sortKeepRanges } from "../lib/playback";
 import {
   getPresetMeta,
   resolveSegmentWords,
@@ -67,45 +68,89 @@ function findActiveSegment(
   return null;
 }
 
-export function VideoStage({
-  videoRef,
-  videoUrl,
+const TransportTimecode = memo(function TransportTimecode({
   durationMs,
+}: {
+  durationMs: number;
+}) {
+  const playheadMs = useEditorStore((s) => s.playheadMs);
+  return (
+    <span
+      className="font-mono-readout ml-1.5 whitespace-nowrap text-xs"
+      style={{ color: "var(--text-secondary)" }}
+    >
+      <span style={{ color: "var(--text-primary)" }}>{formatTimestamp(playheadMs)}</span>
+      {" / "}
+      {formatDuration(durationMs)}
+    </span>
+  );
+});
+
+const ActiveBlurOverlays = memo(function ActiveBlurOverlays({
+  blurRegions,
+  reducedEffects,
+}: {
+  blurRegions: BlurRegion[];
+  reducedEffects: boolean;
+}) {
+  const playheadMs = useEditorStore((s) => s.playheadMs);
+  const activeBlurs = blurRegions.filter(
+    (b) => playheadMs >= b.start_ms && playheadMs <= b.end_ms,
+  );
+  if (activeBlurs.length === 0) return null;
+
+  return (
+    <>
+      {activeBlurs.map((b) => (
+        <div
+          key={b.id}
+          aria-hidden="true"
+          className="pointer-events-none absolute rounded border border-amber-400/80"
+          style={{
+            left: `${b.x_pct}%`,
+            top: `${b.y_pct}%`,
+            width: `${b.w_pct}%`,
+            height: `${b.h_pct}%`,
+            backdropFilter: reducedEffects ? "none" : "blur(10px)",
+            backgroundColor: reducedEffects
+              ? "rgba(20,20,20,0.72)"
+              : "rgba(20,20,20,0.22)",
+          }}
+        />
+      ))}
+    </>
+  );
+});
+
+interface CaptionOverlayProps {
+  stageRef: React.RefObject<HTMLDivElement | null>;
+  segments: TranscriptSegment[];
+  subtitleStyle: SubtitleStyle;
+  stageHeight: number;
+  previewEnabled: boolean;
+  drawingBlur: boolean;
+  forceShowSample: boolean;
+  replayNonce: number;
+  onMarginVChange: (marginV: number) => void;
+}
+
+const CaptionOverlay = memo(function CaptionOverlay({
+  stageRef,
   segments,
   subtitleStyle,
-  edits,
+  stageHeight,
+  previewEnabled,
   drawingBlur,
-  reducedEffects,
-  forceShowSample = false,
+  forceShowSample,
   replayNonce,
   onMarginVChange,
-  onSpeedChange,
-  onAddBlurRegion,
-  onFinishDrawingBlur,
-}: VideoStageProps) {
+}: CaptionOverlayProps) {
   const { t } = useTranslation();
-  const outerRef = useRef<HTMLDivElement | null>(null);
-  const stageRef = useRef<HTMLDivElement | null>(null);
-
   const playheadMs = useEditorStore((s) => s.playheadMs);
   const isPlaying = useEditorStore((s) => s.isPlaying);
-  const previewCuts = useEditorStore((s) => s.previewCuts);
-  const setPlayheadMs = useEditorStore((s) => s.setPlayheadMs);
-  const setIsPlaying = useEditorStore((s) => s.setIsPlaying);
-  const setPreviewCuts = useEditorStore((s) => s.setPreviewCuts);
-
-  const [previewEnabled, setPreviewEnabled] = useState(true);
-  const [muted, setMuted] = useState(false);
-  const [volume, setVolume] = useState(1);
   const [replayTimeMs, setReplayTimeMs] = useState<number | null>(null);
-  const [stageHeight, setStageHeight] = useState(360);
   const [draggingSub, setDraggingSub] = useState(false);
   const dragSubRef = useRef<{ y: number; marginV: number } | null>(null);
-
-  const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
-  const [drawRect, setDrawRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
-    null,
-  );
 
   const sampleSeg = useMemo<TranscriptSegment>(
     () => ({
@@ -115,74 +160,6 @@ export function VideoStage({
     }),
     [t],
   );
-
-  // Measure actual stage height only on resize so preview fonts match PlayResY=1080 ASS exports.
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const update = () => {
-      const h = el.getBoundingClientRect().height;
-      if (h > 40) setStageHeight(h);
-    };
-    update();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [edits.aspect_ratio]);
-
-  useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    el.playbackRate = Math.max(0.5, Math.min(4, edits.speed || 1));
-  }, [edits.speed, videoRef]);
-
-  useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    el.muted = muted || Boolean(edits.mute_audio);
-    el.volume = Math.max(0, Math.min(1, volume));
-  }, [edits.mute_audio, muted, volume, videoRef]);
-
-  // Smooth 60fps playhead loop ONLY while playing, with live cut-skipping.
-  useEffect(() => {
-    if (!isPlaying) return;
-    let rafId = 0;
-
-    const tick = () => {
-      const el = videoRef.current;
-      if (el) {
-        const ms = Math.round(el.currentTime * 1000);
-        const state = useEditorStore.getState();
-        const ranges = state.edits.keep_ranges;
-
-        if (state.previewCuts && ranges.length > 0) {
-          const sorted = [...ranges].sort((a, b) => a.start_ms - b.start_ms);
-          const inside = sorted.some((r) => ms >= r.start_ms - 20 && ms <= r.end_ms + 20);
-          if (!inside) {
-            const next = sorted.find((r) => r.start_ms > ms);
-            if (next) {
-              el.currentTime = next.start_ms / 1000;
-              setPlayheadMs(next.start_ms);
-              rafId = window.requestAnimationFrame(tick);
-              return;
-            }
-            const last = sorted[sorted.length - 1];
-            el.pause();
-            el.currentTime = last.end_ms / 1000;
-            setPlayheadMs(last.end_ms);
-            setIsPlaying(false);
-            return;
-          }
-        }
-        setPlayheadMs(ms);
-      }
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, setIsPlaying, setPlayheadMs, videoRef]);
 
   useEffect(() => {
     if (isPlaying && replayTimeMs !== null) {
@@ -216,14 +193,23 @@ export function VideoStage({
   const effectiveTimeMs = replayTimeMs !== null && !isPlaying ? replayTimeMs : playheadMs;
 
   const activeSegment = useMemo(() => {
-    if (!previewEnabled) return null;
+    if (!previewEnabled || drawingBlur) return null;
     const hit = findActiveSegment(segments, effectiveTimeMs);
     if (hit) return hit;
     if ((replayTimeMs !== null || forceShowSample) && !isPlaying) {
       return segments[0] ?? sampleSeg;
     }
     return null;
-  }, [effectiveTimeMs, forceShowSample, isPlaying, previewEnabled, replayTimeMs, sampleSeg, segments]);
+  }, [
+    drawingBlur,
+    effectiveTimeMs,
+    forceShowSample,
+    isPlaying,
+    previewEnabled,
+    replayTimeMs,
+    sampleSeg,
+    segments,
+  ]);
 
   const wordLines = useMemo(() => {
     if (!activeSegment) return [];
@@ -246,7 +232,6 @@ export function VideoStage({
   }, [subtitleStyle.margin_v, subtitleStyle.position]);
 
   const boxStyle = useMemo<React.CSSProperties>(() => {
-    // Match src-tauri/src/export.rs base pixel sizes at PlayResY=1080 scaled to actual stageHeight.
     const baseAssPx =
       subtitleStyle.font_size === "sm"
         ? 36
@@ -304,6 +289,212 @@ export function VideoStage({
     }
   }, [subtitleStyle.animation, subtitleStyle.position]);
 
+  if (!activeSegment || wordLines.length === 0) return null;
+
+  const activeWordKey = (startMs: number, endMs: number) => {
+    if (effectiveTimeMs < startMs) return "future";
+    if (effectiveTimeMs <= endMs) return "active";
+    return "past";
+  };
+
+  return (
+    <motion.div
+      key={`${activeSegment.start_ms}-${subtitleStyle.animation}-${replayNonce}`}
+      {...motionProps}
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setDraggingSub(true);
+        dragSubRef.current = { y: e.clientY, marginV: subtitleStyle.margin_v };
+      }}
+      onPointerMove={(e) => {
+        if (!draggingSub || !dragSubRef.current || !stageRef.current) return;
+        const h = Math.max(120, stageRef.current.getBoundingClientRect().height);
+        const deltaPx = e.clientY - dragSubRef.current.y;
+        const delta1080 = (deltaPx / h) * 1080;
+        const nextMargin =
+          subtitleStyle.position === "top"
+            ? dragSubRef.current.marginV + delta1080
+            : dragSubRef.current.marginV - delta1080;
+        onMarginVChange(Math.round(Math.max(24, Math.min(220, nextMargin))));
+      }}
+      onPointerUp={() => {
+        setDraggingSub(false);
+        dragSubRef.current = null;
+      }}
+      onPointerCancel={() => {
+        setDraggingSub(false);
+        dragSubRef.current = null;
+      }}
+      title={t("stage.dragSubHint")}
+      className="absolute inset-x-0 z-10 flex cursor-grab justify-center px-[5%] select-none active:cursor-grabbing"
+      style={overlayPositionStyle}
+    >
+      <div className="relative text-center" style={boxStyle}>
+        {draggingSub && (
+          <span className="font-mono-readout absolute -top-5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded bg-black/85 px-1.5 py-0.5 text-[10px] text-white">
+            <GripHorizontal className="h-3 w-3" aria-hidden="true" />
+            {subtitleStyle.margin_v}px
+          </span>
+        )}
+        {wordLines.map((line, lineIdx) => (
+          <div key={lineIdx} className="flex flex-wrap justify-center gap-x-[0.3em]">
+            {line.map((w, wordIdx) => {
+              const state = activeWordKey(w.start_ms, w.end_ms);
+              const isRevealHidden =
+                subtitleStyle.animation === "word_reveal" && state === "future";
+              const isWordHighlight =
+                subtitleStyle.animation === "word_highlight" && state === "active";
+              const isKaraokeLit =
+                subtitleStyle.animation === "karaoke" &&
+                (state === "active" || state === "past");
+              const isRevealPop =
+                subtitleStyle.animation === "word_reveal" && state === "active";
+
+              return (
+                <span
+                  key={`${w.start_ms}-${wordIdx}`}
+                  className="inline-block transition-[transform,opacity,color] duration-100"
+                  style={{
+                    opacity: isRevealHidden ? 0 : 1,
+                    color:
+                      isWordHighlight || isKaraokeLit || isRevealPop
+                        ? subtitleStyle.highlight_color
+                        : undefined,
+                    transformOrigin: "center bottom",
+                    transform: isWordHighlight
+                      ? "scale(1.07)"
+                      : isRevealPop
+                        ? "scale(1.04)"
+                        : "scale(1)",
+                  }}
+                >
+                  {w.word}
+                </span>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </motion.div>
+  );
+});
+
+export function VideoStage({
+  videoRef,
+  videoUrl,
+  durationMs,
+  segments,
+  subtitleStyle,
+  edits,
+  drawingBlur,
+  reducedEffects,
+  forceShowSample = false,
+  replayNonce,
+  onMarginVChange,
+  onSpeedChange,
+  onAddBlurRegion,
+  onFinishDrawingBlur,
+}: VideoStageProps) {
+  const { t } = useTranslation();
+  const outerRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+
+  // VideoStage root does NOT subscribe to playheadMs — zero 60fps re-renders on <video> & buttons!
+  const isPlaying = useEditorStore((s) => s.isPlaying);
+  const previewCuts = useEditorStore((s) => s.previewCuts);
+  const setPlayheadMs = useEditorStore((s) => s.setPlayheadMs);
+  const setIsPlaying = useEditorStore((s) => s.setIsPlaying);
+  const setPreviewCuts = useEditorStore((s) => s.setPreviewCuts);
+
+  const [previewEnabled, setPreviewEnabled] = useState(true);
+  const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(1);
+  const [stageHeight, setStageHeight] = useState(360);
+
+  const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
+  const [drawRect, setDrawRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
+    null,
+  );
+
+  // Pre-sort keep_ranges outside rAF so playback loop does ZERO per-frame allocations.
+  const sortedRangesRef = useRef(sortKeepRanges(edits.keep_ranges));
+  useEffect(() => {
+    sortedRangesRef.current = sortKeepRanges(edits.keep_ranges);
+  }, [edits.keep_ranges]);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const update = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 40) setStageHeight(h);
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [edits.aspect_ratio]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.playbackRate = Math.max(0.5, Math.min(4, edits.speed || 1));
+  }, [edits.speed, videoRef]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = muted || Boolean(edits.mute_audio);
+    el.volume = Math.max(0, Math.min(1, volume));
+  }, [edits.mute_audio, muted, volume, videoRef]);
+
+  // Throttled (~16Hz / 60ms) rAF playback loop with live cut-skipping.
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    let lastPushedMs = -1;
+
+    const tick = () => {
+      const el = videoRef.current;
+      if (el) {
+        const ms = Math.round(el.currentTime * 1000);
+        const state = useEditorStore.getState();
+
+        if (state.previewCuts && sortedRangesRef.current.length > 0) {
+          const decision = resolvePlaybackSkip(ms, sortedRangesRef.current);
+          if (decision.action === "jump") {
+            el.currentTime = decision.targetMs / 1000;
+            lastPushedMs = decision.targetMs;
+            setPlayheadMs(decision.targetMs);
+            rafId = window.requestAnimationFrame(tick);
+            return;
+          }
+          if (decision.action === "stop") {
+            el.pause();
+            el.currentTime = decision.targetMs / 1000;
+            lastPushedMs = decision.targetMs;
+            setPlayheadMs(decision.targetMs);
+            setIsPlaying(false);
+            return;
+          }
+        }
+
+        if (lastPushedMs < 0 || Math.abs(ms - lastPushedMs) >= 60) {
+          lastPushedMs = ms;
+          setPlayheadMs(ms);
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isPlaying, setIsPlaying, setPlayheadMs, videoRef]);
+
   const aspectClassStyle = useMemo<React.CSSProperties>(() => {
     switch (edits.aspect_ratio) {
       case "9:16":
@@ -320,7 +511,6 @@ export function VideoStage({
   const togglePlay = () => {
     const el = videoRef.current;
     if (!el || drawingBlur) return;
-    setReplayTimeMs(null);
     if (el.paused) {
       void el.play().catch(() => undefined);
     } else {
@@ -331,7 +521,6 @@ export function VideoStage({
   const seekByMs = (deltaMs: number) => {
     const el = videoRef.current;
     if (!el) return;
-    setReplayTimeMs(null);
     const nextMs = Math.max(0, Math.min(durationMs, Math.round(el.currentTime * 1000) + deltaMs));
     el.currentTime = nextMs / 1000;
     setPlayheadMs(nextMs);
@@ -376,32 +565,6 @@ export function VideoStage({
     }
   };
 
-  const handleSubPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (drawingBlur) return;
-    e.preventDefault();
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setDraggingSub(true);
-    dragSubRef.current = { y: e.clientY, marginV: subtitleStyle.margin_v };
-  };
-
-  const handleSubPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!draggingSub || !dragSubRef.current || !stageRef.current) return;
-    const h = Math.max(120, stageRef.current.getBoundingClientRect().height);
-    const deltaPx = e.clientY - dragSubRef.current.y;
-    const delta1080 = (deltaPx / h) * 1080;
-    const nextMargin =
-      subtitleStyle.position === "top"
-        ? dragSubRef.current.marginV + delta1080
-        : dragSubRef.current.marginV - delta1080;
-    onMarginVChange(Math.round(Math.max(24, Math.min(220, nextMargin))));
-  };
-
-  const handleSubPointerUp = () => {
-    setDraggingSub(false);
-    dragSubRef.current = null;
-  };
-
   const getPctPoint = (clientX: number, clientY: number) => {
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
@@ -433,14 +596,15 @@ export function VideoStage({
 
   const handleDrawUp = () => {
     if (drawingBlur && drawRect && drawRect.w >= 3 && drawRect.h >= 3) {
+      const currentMs = useEditorStore.getState().playheadMs;
       onAddBlurRegion({
         id: `blur-${Date.now()}`,
         x_pct: Number(drawRect.x.toFixed(1)),
         y_pct: Number(drawRect.y.toFixed(1)),
         w_pct: Number(drawRect.w.toFixed(1)),
         h_pct: Number(drawRect.h.toFixed(1)),
-        start_ms: Math.max(0, playheadMs),
-        end_ms: Math.max(playheadMs + 1000, durationMs),
+        start_ms: Math.max(0, currentMs),
+        end_ms: Math.max(currentMs + 1000, durationMs),
         strength: 12,
       });
     }
@@ -448,16 +612,6 @@ export function VideoStage({
     setDrawRect(null);
     onFinishDrawingBlur();
   };
-
-  const activeWordKey = (startMs: number, endMs: number) => {
-    if (effectiveTimeMs < startMs) return "future";
-    if (effectiveTimeMs <= endMs) return "active";
-    return "past";
-  };
-
-  const activeBlurs = edits.blur_regions.filter(
-    (b) => playheadMs >= b.start_ms && playheadMs <= b.end_ms,
-  );
 
   const hasCuts =
     edits.keep_ranges.length > 1 ||
@@ -471,8 +625,8 @@ export function VideoStage({
       ? "object-cover"
       : "object-contain";
 
-  const cssFilter = buildCssVideoFilter(edits);
-  const cssTransform = buildCssVideoTransform(edits);
+  const cssFilter = useMemo(() => buildCssVideoFilter(edits), [edits]);
+  const cssTransform = useMemo(() => buildCssVideoTransform(edits), [edits]);
   const wmText = (edits.watermark_text ?? "").trim();
   const wmPosClass =
     edits.watermark_position === "top_left"
@@ -485,7 +639,6 @@ export function VideoStage({
 
   return (
     <div ref={outerRef} data-tour="stage" className="studio-card flex shrink-0 flex-col overflow-hidden">
-      {/* Top status bar */}
       <div
         className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
         style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-surface)" }}
@@ -525,7 +678,6 @@ export function VideoStage({
         </button>
       </div>
 
-      {/* Bounded cinema framing wrapper so transport bar is NEVER clipped */}
       <div
         className="flex h-[clamp(200px,36vh,360px)] w-full shrink-0 items-center justify-center overflow-hidden p-2 xl:h-[clamp(220px,38vh,380px)]"
         style={{ backgroundColor: "var(--bg-stage)" }}
@@ -554,16 +706,17 @@ export function VideoStage({
               }}
               width={1280}
               height={720}
-              onPlay={() => {
-                setReplayTimeMs(null);
-                setIsPlaying(true);
+              onPlay={() => setIsPlaying(true)}
+              onPause={(e) => {
+                setIsPlaying(false);
+                setPlayheadMs(Math.round(e.currentTarget.currentTime * 1000));
               }}
-              onPause={() => setIsPlaying(false)}
-              onEnded={() => setIsPlaying(false)}
-              onTimeUpdate={(e) => {
-                if (!isPlaying) {
-                  setPlayheadMs(Math.round(e.currentTarget.currentTime * 1000));
-                }
+              onEnded={(e) => {
+                setIsPlaying(false);
+                setPlayheadMs(Math.round(e.currentTarget.currentTime * 1000));
+              }}
+              onSeeked={(e) => {
+                setPlayheadMs(Math.round(e.currentTarget.currentTime * 1000));
               }}
             />
           ) : (
@@ -575,7 +728,6 @@ export function VideoStage({
             </div>
           )}
 
-          {/* Live watermark preview */}
           {wmText && (
             <div
               aria-hidden="true"
@@ -585,7 +737,6 @@ export function VideoStage({
             </div>
           )}
 
-          {/* Subtle centered play indicator when paused */}
           {videoUrl && !isPlaying && !drawingBlur && (
             <div
               aria-hidden="true"
@@ -597,26 +748,13 @@ export function VideoStage({
             </div>
           )}
 
-          {/* Active privacy blur previews */}
-          {activeBlurs.map((b) => (
-            <div
-              key={b.id}
-              aria-hidden="true"
-              className="pointer-events-none absolute rounded border border-amber-400/80"
-              style={{
-                left: `${b.x_pct}%`,
-                top: `${b.y_pct}%`,
-                width: `${b.w_pct}%`,
-                height: `${b.h_pct}%`,
-                backdropFilter: reducedEffects ? "none" : "blur(10px)",
-                backgroundColor: reducedEffects
-                  ? "rgba(20,20,20,0.72)"
-                  : "rgba(20,20,20,0.22)",
-              }}
+          {edits.blur_regions.length > 0 && (
+            <ActiveBlurOverlays
+              blurRegions={edits.blur_regions}
+              reducedEffects={reducedEffects}
             />
-          ))}
+          )}
 
-          {/* Interactive draw overlay */}
           {drawingBlur && (
             <div
               onClick={(e) => e.stopPropagation()}
@@ -642,72 +780,20 @@ export function VideoStage({
             </div>
           )}
 
-          {/* Single-keyed subtitle overlay: NO AnimatePresence double-overlap flicker */}
-          {activeSegment && wordLines.length > 0 && !drawingBlur && (
-            <motion.div
-              key={`${activeSegment.start_ms}-${subtitleStyle.animation}-${replayNonce}`}
-              {...motionProps}
-              onClick={(e) => e.stopPropagation()}
-              onPointerDown={handleSubPointerDown}
-              onPointerMove={handleSubPointerMove}
-              onPointerUp={handleSubPointerUp}
-              onPointerCancel={handleSubPointerUp}
-              title={t("stage.dragSubHint")}
-              className="absolute inset-x-0 z-10 flex cursor-grab justify-center px-[5%] select-none active:cursor-grabbing"
-              style={overlayPositionStyle}
-            >
-              <div className="relative text-center" style={boxStyle}>
-                {draggingSub && (
-                  <span className="font-mono-readout absolute -top-5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded bg-black/85 px-1.5 py-0.5 text-[10px] text-white">
-                    <GripHorizontal className="h-3 w-3" aria-hidden="true" />
-                    {subtitleStyle.margin_v}px
-                  </span>
-                )}
-                {wordLines.map((line, lineIdx) => (
-                  <div key={lineIdx} className="flex flex-wrap justify-center gap-x-[0.3em]">
-                    {line.map((w, wordIdx) => {
-                      const state = activeWordKey(w.start_ms, w.end_ms);
-                      const isRevealHidden =
-                        subtitleStyle.animation === "word_reveal" && state === "future";
-                      const isWordHighlight =
-                        subtitleStyle.animation === "word_highlight" && state === "active";
-                      const isKaraokeLit =
-                        subtitleStyle.animation === "karaoke" &&
-                        (state === "active" || state === "past");
-                      const isRevealPop =
-                        subtitleStyle.animation === "word_reveal" && state === "active";
-
-                      return (
-                        <span
-                          key={`${w.start_ms}-${wordIdx}`}
-                          className="inline-block transition-[transform,opacity,color] duration-100"
-                          style={{
-                            opacity: isRevealHidden ? 0 : 1,
-                            color:
-                              isWordHighlight || isKaraokeLit || isRevealPop
-                                ? subtitleStyle.highlight_color
-                                : undefined,
-                            transformOrigin: "center bottom",
-                            transform: isWordHighlight
-                              ? "scale(1.07)"
-                              : isRevealPop
-                                ? "scale(1.04)"
-                                : "scale(1)",
-                          }}
-                        >
-                          {w.word}
-                        </span>
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-            </motion.div>
-          )}
+          <CaptionOverlay
+            stageRef={stageRef}
+            segments={segments}
+            subtitleStyle={subtitleStyle}
+            stageHeight={stageHeight}
+            previewEnabled={previewEnabled}
+            drawingBlur={drawingBlur}
+            forceShowSample={forceShowSample}
+            replayNonce={replayNonce}
+            onMarginVChange={onMarginVChange}
+          />
         </div>
       </div>
 
-      {/* Custom Studio Transport Bar (always visible, shrink-0) */}
       <div
         className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-3 py-2"
         style={{
@@ -775,11 +861,7 @@ export function VideoStage({
             <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
 
-          <span className="font-mono-readout ml-1.5 whitespace-nowrap text-xs" style={{ color: "var(--text-secondary)" }}>
-            <span style={{ color: "var(--text-primary)" }}>{formatTimestamp(playheadMs)}</span>
-            {" / "}
-            {formatDuration(durationMs)}
-          </span>
+          <TransportTimecode durationMs={durationMs} />
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
