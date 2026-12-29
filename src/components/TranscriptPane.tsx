@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import {
   ChevronLeft,
   ChevronRight,
+  Copy,
   LocateFixed,
   Plus,
   Replace,
@@ -10,10 +11,12 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Wand2,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { buildAiPolishPrompt, parseAiPolishJson } from "../lib/aiPolish";
 import { formatDuration, formatTimestamp, parseTimestampInput } from "../lib/format";
 import { SubtitleStyleStudio } from "./SubtitleStyleStudio";
 import { isTauriRuntime } from "../lib/tauri";
@@ -73,6 +76,9 @@ export function TranscriptPane({
   const [findText, setFindText] = useState("");
   const [replaceText, setReplaceText] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
+
+  const [aiPolishOpen, setAiPolishOpen] = useState(false);
+  const [aiJsonInput, setAiJsonInput] = useState("");
 
   const [followPlayhead, setFollowPlayhead] = useState(true);
   const [page, setPage] = useState(0);
@@ -213,6 +219,50 @@ export function TranscriptPane({
     toast.success(`Replaced ${count} match${count === 1 ? "" : "es"}.`);
   };
 
+  const handleCopyAiPolishPrompt = async () => {
+    const currentSegments: TranscriptSegment[] = rows
+      .map((row) => ({
+        start_ms: parseTimestampInput(row.start) ?? 0,
+        end_ms: parseTimestampInput(row.end) ?? 0,
+        text: row.text.trim(),
+      }))
+      .filter((s) => s.text.length > 0);
+    if (currentSegments.length === 0) {
+      toast.info("Add or transcribe captions first.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(buildAiPolishPrompt(clip.title, currentSegments));
+      toast.success("AI polish prompt copied. Paste it into any AI chat.");
+    } catch (err) {
+      toast.error(`Copy failed: ${String(err)}`);
+    }
+  };
+
+  const handleApplyAiJson = () => {
+    const result = parseAiPolishJson(aiJsonInput);
+    if (result.error) {
+      setFeedback({ kind: "err", message: result.error });
+      toast.error(result.error);
+      return;
+    }
+    setRows(
+      result.segments.map((seg) => ({
+        start: formatTimestamp(seg.start_ms),
+        end: formatTimestamp(seg.end_ms),
+        text: seg.text,
+      })),
+    );
+    setAiJsonInput("");
+    setAiPolishOpen(false);
+    setPage(0);
+    setFeedback({
+      kind: "ok",
+      message: `Applied ${result.segments.length} polished captions. Review and click Save Transcript to persist.`,
+    });
+    toast.success(`Applied ${result.segments.length} AI-polished captions.`);
+  };
+
   const handleTranscribe = async () => {
     setFeedback(null);
     setTranscribing(true);
@@ -325,7 +375,24 @@ export function TranscriptPane({
 
           <button
             type="button"
-            onClick={() => setFindOpen((v) => !v)}
+            onClick={() => {
+              setAiPolishOpen((v) => !v);
+              setFindOpen(false);
+            }}
+            aria-expanded={aiPolishOpen}
+            disabled={rows.length === 0}
+            className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
+          >
+            <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+            AI Polish
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setFindOpen((v) => !v);
+              setAiPolishOpen(false);
+            }}
             aria-expanded={findOpen}
             className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-xs font-medium"
           >
@@ -387,6 +454,58 @@ export function TranscriptPane({
             </p>
           </div>
         )}
+
+        <AnimatePresence initial={false}>
+          {aiPolishOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+              className="space-y-2.5 border-t pt-3"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                  1. Copy prompt → 2. Paste into ChatGPT/Claude/Gemini → 3. Paste the returned JSON
+                  array below.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyAiPolishPrompt()}
+                  className="control-surface flex min-h-[32px] items-center gap-1.5 px-2.5 text-xs font-medium"
+                >
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  Copy AI Polish Prompt
+                </button>
+              </div>
+              <textarea
+                rows={4}
+                value={aiJsonInput}
+                onChange={(e) => setAiJsonInput(e.target.value)}
+                placeholder='[{"start_ms": 0, "end_ms": 1800, "text": "Corrected subtitle text"}]'
+                aria-label="Paste AI polished transcript JSON"
+                className="field-input font-mono-readout w-full px-3 py-2 text-xs"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAiPolishOpen(false)}
+                  className="control-surface min-h-[32px] px-3 text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplyAiJson}
+                  className="btn-accent min-h-[32px] px-3 text-xs font-medium"
+                >
+                  Apply AI JSON
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <AnimatePresence initial={false}>
           {findOpen && (

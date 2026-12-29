@@ -2,11 +2,15 @@ import {
   Copy,
   FileCode2,
   FileText,
-  FolderOpen,
   Film,
+  FolderOpen,
+  Keyboard,
   Scissors,
+  Sparkles,
   Subtitles,
   Trash2,
+  Upload,
+  Video,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
@@ -62,6 +66,9 @@ interface ClipWorkspaceProps {
   onCopyAiContext: (id: string) => Promise<void>;
   onOpenPath: (path: string) => Promise<void>;
   onDeleteClip: (id: string) => Promise<void>;
+  onStartRecord: () => void;
+  onImportVideo: () => void;
+  onOpenShortcuts: () => void;
 }
 
 type StudioTab = "captions" | "edit" | "export" | "notes";
@@ -87,6 +94,9 @@ export function ClipWorkspace({
   onCopyAiContext,
   onOpenPath,
   onDeleteClip,
+  onStartRecord,
+  onImportVideo,
+  onOpenShortcuts,
 }: ClipWorkspaceProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [activeTab, setActiveTab] = useState<StudioTab>("captions");
@@ -137,6 +147,66 @@ export function ClipWorkspace({
     };
   }, [clip?.id, hydrate, setWaveform]);
 
+  useEffect(() => {
+    if (!clip) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (isTyping) return;
+
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+        return;
+      }
+      if ((mod && e.key.toLowerCase() === "y") || (mod && e.shiftKey && e.key.toLowerCase() === "z")) {
+        e.preventDefault();
+        redo();
+        return;
+      }
+
+      if (e.code === "Space") {
+        e.preventDefault();
+        const video = videoRef.current;
+        if (!video) return;
+        if (video.paused) void video.play().catch(() => undefined);
+        else video.pause();
+        return;
+      }
+
+      if (e.key === "ArrowLeft" || e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        const nextMs = Math.max(0, currentTimeMs - 5000);
+        setCurrentTimeMs(nextMs);
+        if (videoRef.current) videoRef.current.currentTime = nextMs / 1000;
+        return;
+      }
+
+      if (e.key === "ArrowRight" || e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        const nextMs = Math.min(clip.duration_ms, currentTimeMs + 5000);
+        setCurrentTimeMs(nextMs);
+        if (videoRef.current) videoRef.current.currentTime = nextMs / 1000;
+        return;
+      }
+
+      if (!mod && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (splitAt(currentTimeMs, clip.duration_ms)) {
+          toast.success("Clip split at playhead.");
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [clip, currentTimeMs, redo, splitAt, undo]);
+
   if (loading) {
     return (
       <main className="flex flex-1 items-center justify-center p-8 text-sm" style={{ color: "var(--text-secondary)" }}>
@@ -147,13 +217,75 @@ export function ClipWorkspace({
 
   if (!clip) {
     return (
-      <main className="flex flex-1 items-center justify-center p-8">
-        <div className="max-w-md text-center">
-          <h2 className="text-lg font-semibold">Select or capture a clip</h2>
-          <p className="mt-2 text-sm" style={{ color: "var(--text-secondary)" }}>
-            Choose a clip from the library or record a new screen walkthrough to preview styled
-            captions, export trimmed MP4 video, and copy structured context for AI coding agents.
-          </p>
+      <main className="flex flex-1 items-center justify-center p-6 lg:p-10">
+        <div className="w-full max-w-2xl space-y-6">
+          <div className="space-y-2 text-center">
+            <h2 className="text-2xl font-semibold tracking-tight">Welcome to ClipContext</h2>
+            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+              Record or drop a video to generate animated captions, trim silences, polish audio,
+              and share structured context with AI coding agents.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="studio-card space-y-2 p-4">
+              <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--accent)" }}>
+                <Video className="h-4 w-4" aria-hidden="true" />
+                Step 1 · Capture
+              </div>
+              <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                Record your screen or drag &amp; drop any MP4, MKV, MOV, or WebM file anywhere on
+                this window.
+              </p>
+            </div>
+            <div className="studio-card space-y-2 p-4">
+              <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--accent)" }}>
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+                Step 2 · Style Captions
+              </div>
+              <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                Transcribe locally with Whisper, pick from 10 presets &amp; 7 animations, or polish
+                text with AI JSON.
+              </p>
+            </div>
+            <div className="studio-card space-y-2 p-4">
+              <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--accent)" }}>
+                <Scissors className="h-4 w-4" aria-hidden="true" />
+                Step 3 · Edit &amp; Share
+              </div>
+              <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                Auto-cut silence, switch to 9:16/1:1, add privacy blur, export MP4, or copy context
+                for AI agents.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={onStartRecord}
+              className="btn-accent flex min-h-[40px] items-center gap-2 px-4 text-xs font-semibold"
+            >
+              <Video className="h-4 w-4" aria-hidden="true" />
+              Record Screen
+            </button>
+            <button
+              type="button"
+              onClick={onImportVideo}
+              className="control-surface flex min-h-[40px] items-center gap-2 px-4 text-xs font-semibold"
+            >
+              <Upload className="h-4 w-4" aria-hidden="true" />
+              Import Video File
+            </button>
+            <button
+              type="button"
+              onClick={onOpenShortcuts}
+              className="control-surface flex min-h-[40px] items-center gap-2 px-3.5 text-xs font-medium"
+            >
+              <Keyboard className="h-4 w-4" aria-hidden="true" />
+              Shortcuts (?)
+            </button>
+          </div>
         </div>
       </main>
     );
@@ -243,6 +375,17 @@ export function ClipWorkspace({
             >
               <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
               Video File
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenShortcuts}
+              title="Keyboard shortcuts (?)"
+              aria-label="Keyboard shortcuts"
+              className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
+            >
+              <Keyboard className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">?</span>
             </button>
 
             <button

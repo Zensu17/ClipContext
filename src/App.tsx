@@ -1,3 +1,5 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Upload } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import { useCallback, useEffect, useState } from "react";
 import { Toaster, toast } from "sonner";
@@ -6,6 +8,7 @@ import { ClipWorkspace } from "./components/ClipWorkspace";
 import { EnvironmentDrawer } from "./components/EnvironmentDrawer";
 import { HeaderBar } from "./components/HeaderBar";
 import { RecorderPanel } from "./components/RecorderPanel";
+import { ShortcutSheet } from "./components/ShortcutSheet";
 import {
   autoSplitTranscript,
   cancelExport,
@@ -92,6 +95,8 @@ export function App() {
   const [busyAction, setBusyAction] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
+  const [draggingFile, setDraggingFile] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -129,13 +134,27 @@ export function App() {
   }, [recording, recordingStartedMs]);
 
   useEffect(() => {
-    if (!sidebarMobileOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSidebarMobileOpen(false);
+      if (e.key === "Escape") {
+        setSidebarMobileOpen(false);
+        setShortcutsOpen(false);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (!isTyping && e.key === "?") {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [sidebarMobileOpen]);
+  }, []);
 
   const refreshEnv = useCallback(async () => {
     if (!inTauri) return;
@@ -256,6 +275,61 @@ export function App() {
     }
   };
 
+  const handleImportVideoPath = useCallback(
+    async (sourcePath: string) => {
+      if (!inTauri) return;
+      setGlobalError(null);
+      setBusyAction(true);
+      try {
+        const clip = await importVideo(sourcePath);
+        setSelectedId(clip.id);
+        setSelectedClip(clip);
+        await refreshClips(searchQuery, activeTag);
+        toast.success("Video imported.");
+      } catch (err) {
+        setGlobalError(String(err));
+        toast.error("Failed to import video.");
+      } finally {
+        setBusyAction(false);
+      }
+    },
+    [inTauri, refreshClips, searchQuery, activeTag],
+  );
+
+  useEffect(() => {
+    if (!inTauri) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    const supported = /\.(mp4|mkv|mov|webm|avi)$/i;
+
+    void getCurrentWindow()
+      .onDragDropEvent((event) => {
+        if (event.payload.type === "enter" || event.payload.type === "over") {
+          setDraggingFile(true);
+        } else if (event.payload.type === "leave") {
+          setDraggingFile(false);
+        } else if (event.payload.type === "drop") {
+          setDraggingFile(false);
+          const videoPath = event.payload.paths.find((p) => supported.test(p));
+          if (videoPath) {
+            void handleImportVideoPath(videoPath);
+          } else {
+            toast.info("Drop a video file (.mp4, .mkv, .mov, .webm, or .avi).");
+          }
+        }
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => undefined);
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [inTauri, handleImportVideoPath]);
+
   const handleImportVideo = async () => {
     if (!inTauri) {
       setGlobalError("Video import requires launching ClipContext via npm run tauri dev.");
@@ -265,17 +339,10 @@ export function App() {
     try {
       const picked = await pickVideoFile();
       if (!picked) return;
-      setBusyAction(true);
-      const clip = await importVideo(picked);
-      setSelectedId(clip.id);
-      setSelectedClip(clip);
-      await refreshClips(searchQuery, activeTag);
-      toast.success("Video imported.");
+      await handleImportVideoPath(picked);
     } catch (err) {
       setGlobalError(String(err));
       toast.error("Failed to import video.");
-    } finally {
-      setBusyAction(false);
     }
   };
 
@@ -548,6 +615,9 @@ export function App() {
             onCopyAiContext={handleCopyAiContext}
             onOpenPath={handleOpenPath}
             onDeleteClip={handleDeleteClip}
+            onStartRecord={() => setRecorderOpen(true)}
+            onImportVideo={() => void handleImportVideo()}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
           />
         </div>
 
@@ -563,6 +633,30 @@ export function App() {
           onOpenDataDir={(dir) => void handleOpenPath(dir)}
           onClose={() => setEnvOpen(false)}
         />
+
+        <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+        {draggingFile && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center p-6"
+            style={{ backgroundColor: "rgba(5, 8, 15, 0.72)", backdropFilter: "blur(4px)" }}
+          >
+            <div
+              className="flex flex-col items-center gap-3 rounded-xl border-2 border-dashed px-10 py-8 text-center"
+              style={{
+                borderColor: "var(--accent)",
+                backgroundColor: "var(--bg-elevated)",
+              }}
+            >
+              <Upload className="h-8 w-8" style={{ color: "var(--accent)" }} />
+              <p className="text-base font-semibold">Drop video to import into ClipContext</p>
+              <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                Supports .mp4, .mkv, .mov, .webm, and .avi
+              </p>
+            </div>
+          </div>
+        )}
 
         <Toaster theme={theme} position="bottom-right" richColors closeButton />
       </div>
