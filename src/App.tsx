@@ -18,6 +18,7 @@ import {
   openPathInExplorer,
   pickSrtFile,
   pickVideoFile,
+  savePerformanceSettings,
   saveTranscript,
   startRecording,
   stopRecording,
@@ -28,6 +29,7 @@ import type {
   ClipRecord,
   ClipSummary,
   EnvironmentStatus,
+  PerformanceSettings,
   TranscriptSegment,
 } from "./types/clip";
 
@@ -56,6 +58,7 @@ export function App() {
 
   const [env, setEnv] = useState<EnvironmentStatus | null>(null);
   const [envLoading, setEnvLoading] = useState(false);
+  const [envSaving, setEnvSaving] = useState(false);
   const [envError, setEnvError] = useState<string | null>(null);
   const [envOpen, setEnvOpen] = useState(false);
 
@@ -76,6 +79,13 @@ export function App() {
       // Ignore storage quota errors inside restricted webviews.
     }
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute(
+      "data-reduced-effects",
+      env?.effective.reduced_effects ? "true" : "false",
+    );
+  }, [env?.effective.reduced_effects]);
 
   useEffect(() => {
     if (!recording || recordingStartedMs === null) {
@@ -307,6 +317,25 @@ export function App() {
     }
   };
 
+  const handleSavePerformanceSettings = async (settings: PerformanceSettings) => {
+    setEnvSaving(true);
+    try {
+      const bundle = await savePerformanceSettings(settings);
+      setEnv((prev) =>
+        prev
+          ? {
+              ...prev,
+              hardware: bundle.hardware,
+              settings: bundle.settings,
+              effective: bundle.effective,
+            }
+          : prev,
+      );
+    } finally {
+      setEnvSaving(false);
+    }
+  };
+
   const handleDeleteClip = async (id: string) => {
     setBusyAction(true);
     try {
@@ -423,10 +452,12 @@ export function App() {
       <EnvironmentDrawer
         open={envOpen}
         loading={envLoading}
+        savingSettings={envSaving}
         error={envError}
         env={env}
         inTauri={inTauri}
         onRefresh={() => void refreshEnv()}
+        onSaveSettings={handleSavePerformanceSettings}
         onOpenDataDir={(dir) => void handleOpenPath(dir)}
         onClose={() => setEnvOpen(false)}
       />

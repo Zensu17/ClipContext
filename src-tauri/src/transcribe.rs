@@ -1,5 +1,6 @@
 use crate::db::TranscriptSegment;
 use crate::ffmpeg::extract_wav_for_stt;
+use crate::hardware::EffectiveRuntimeConfig;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
@@ -72,6 +73,8 @@ pub fn transcribe_clip_with_progress<F>(
     video_path: &Path,
     language: &str,
     temp_dir: &Path,
+    config: &EffectiveRuntimeConfig,
+    initial_prompt: Option<&str>,
     mut on_progress: F,
 ) -> Result<Vec<TranscriptSegment>, String>
 where
@@ -89,7 +92,7 @@ where
 
     let result = match status.engine_name.as_deref() {
         Some("faster-whisper") => {
-            run_faster_whisper_streaming(&wav_path, language, &mut on_progress)
+            run_faster_whisper_streaming(&wav_path, language, config, initial_prompt, &mut on_progress)
         }
         Some(bin) => {
             on_progress("transcribing", 0, 0);
@@ -175,6 +178,8 @@ pub fn parse_faster_whisper_event_line(line: &str) -> Option<FasterWhisperEvent>
 fn run_faster_whisper_streaming<F>(
     wav_path: &Path,
     language: &str,
+    config: &EffectiveRuntimeConfig,
+    initial_prompt: Option<&str>,
     on_progress: &mut F,
 ) -> Result<Vec<TranscriptSegment>, String>
 where
@@ -196,21 +201,34 @@ if audio.size == 0:
     sys.exit(0)
 device = os.environ.get("CLIPCONTEXT_WHISPER_DEVICE", "cpu").strip() or "cpu"
 model_name = os.environ.get("CLIPCONTEXT_WHISPER_SIZE", "small").strip() or "small"
+cpu_threads = int(os.environ.get("CLIPCONTEXT_WHISPER_THREADS", "0") or "0")
+beam_size = max(1, int(os.environ.get("CLIPCONTEXT_WHISPER_BEAM", "2") or "2"))
+prompt = os.environ.get("CLIPCONTEXT_WHISPER_PROMPT", "").strip() or None
 print(json.dumps({"type": "stage", "stage": "loading_model"}), flush=True)
-model = WhisperModel(model_name, device=device, compute_type="int8")
+model = WhisperModel(model_name, device=device, compute_type="int8", cpu_threads=cpu_threads)
 print(json.dumps({"type": "stage", "stage": "transcribing"}), flush=True)
-segments, _ = model.transcribe(audio, language=lang, vad_filter=True)
+segments, _ = model.transcribe(audio, language=lang, vad_filter=True, beam_size=beam_size, initial_prompt=prompt)
 for s in segments:
     text = s.text.strip()
     if text:
         print(json.dumps({"type": "segment", "start_ms": int(s.start * 1000), "end_ms": int(s.end * 1000), "text": text}), flush=True)
 "#;
-    let mut child = command_hidden("python")
-        .args(["-u", "-c", script])
+    let mut cmd = command_hidden("python");
+    cmd.args(["-u", "-c", script])
         .arg(wav_path)
         .arg(language.trim())
+        .env("CLIPCONTEXT_WHISPER_SIZE", &config.whisper_model)
+        .env("CLIPCONTEXT_WHISPER_DEVICE", &config.whisper_device)
+        .env("CLIPCONTEXT_WHISPER_THREADS", config.whisper_cpu_threads.to_string())
+        .env("CLIPCONTEXT_WHISPER_BEAM", config.whisper_beam_size.to_string())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    if let Some(prompt) = initial_prompt.map(str::trim).filter(|p| !p.is_empty()) {
+        cmd.env("CLIPCONTEXT_WHISPER_PROMPT", prompt);
+    }
+
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("Failed to execute faster-whisper via python: {}", e))?;
 

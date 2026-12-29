@@ -1,0 +1,366 @@
+use serde::{Deserialize, Serialize};
+use std::process::Command;
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn command_hidden(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HardwareProfile {
+    pub logical_cores: usize,
+    pub total_ram_gb: f64,
+    pub available_encoders: Vec<String>,
+    pub preferred_encoder: String,
+    pub recommended_tier: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PerformanceSettings {
+    pub profile: String,
+    pub video_encoder: String,
+    pub whisper_model: String,
+    pub whisper_device: String,
+    pub reduced_effects: bool,
+}
+
+impl Default for PerformanceSettings {
+    fn default() -> Self {
+        Self {
+            profile: "auto".to_string(),
+            video_encoder: "auto".to_string(),
+            whisper_model: "auto".to_string(),
+            whisper_device: "auto".to_string(),
+            reduced_effects: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EffectiveRuntimeConfig {
+    pub tier: String,
+    pub encoder: String,
+    pub record_fps: u32,
+    pub record_scale_height: Option<u32>,
+    pub ffmpeg_threads: usize,
+    pub x264_preset: String,
+    pub quality_crf: u8,
+    pub whisper_model: String,
+    pub whisper_device: String,
+    pub whisper_cpu_threads: usize,
+    pub whisper_beam_size: u8,
+    pub reduced_effects: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PerformanceConfigBundle {
+    pub hardware: HardwareProfile,
+    pub settings: PerformanceSettings,
+    pub effective: EffectiveRuntimeConfig,
+}
+
+pub fn detect_hardware_profile() -> HardwareProfile {
+    let logical_cores = detect_logical_cores();
+    let total_ram_gb = detect_total_ram_gb();
+    let available_encoders = probe_video_encoders();
+    let preferred_encoder = pick_preferred_encoder(&available_encoders);
+    let has_hw_encoder = preferred_encoder != "libx264";
+    let recommended_tier = recommend_tier(logical_cores, total_ram_gb, has_hw_encoder);
+
+    HardwareProfile {
+        logical_cores,
+        total_ram_gb,
+        available_encoders,
+        preferred_encoder,
+        recommended_tier,
+    }
+}
+
+pub fn detect_logical_cores() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+}
+
+#[cfg(target_os = "windows")]
+pub fn detect_total_ram_gb() -> f64 {
+    #[repr(C)]
+    struct MemoryStatusEx {
+        dw_length: u32,
+        dw_memory_load: u32,
+        ull_total_phys: u64,
+        ull_avail_phys: u64,
+        ull_total_page_file: u64,
+        ull_avail_page_file: u64,
+        ull_total_virtual: u64,
+        ull_avail_virtual: u64,
+        ull_avail_extended_virtual: u64,
+    }
+
+    extern "system" {
+        fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+    }
+
+    let mut status = MemoryStatusEx {
+        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        dw_memory_load: 0,
+        ull_total_phys: 0,
+        ull_avail_phys: 0,
+        ull_total_page_file: 0,
+        ull_avail_page_file: 0,
+        ull_total_virtual: 0,
+        ull_avail_virtual: 0,
+        ull_avail_extended_virtual: 0,
+    };
+
+    // SAFETY: status is initialized with its exact byte length and exclusively owned here.
+    let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
+    if ok == 0 || status.ull_total_phys == 0 {
+        return 8.0;
+    }
+    let gb = status.ull_total_phys as f64 / (1024.0 * 1024.0 * 1024.0);
+    (gb * 10.0).round() / 10.0
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn detect_total_ram_gb() -> f64 {
+    8.0
+}
+
+pub fn probe_video_encoders() -> Vec<String> {
+    let candidates = ["h264_nvenc", "h264_qsv", "h264_amf", "libx264"];
+    let mut working = Vec::new();
+
+    for enc in candidates {
+        let status = command_hidden("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=256x144:d=0.1",
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:v",
+                enc,
+                "-f",
+                "null",
+                "-",
+            ])
+            .output();
+
+        if matches!(status, Ok(out) if out.status.success()) {
+            working.push(enc.to_string());
+        }
+    }
+
+    if !working.iter().any(|e| e == "libx264") {
+        working.push("libx264".to_string());
+    }
+    working
+}
+
+fn pick_preferred_encoder(available: &[String]) -> String {
+    for candidate in ["h264_nvenc", "h264_qsv", "h264_amf", "libx264"] {
+        if available.iter().any(|e| e == candidate) {
+            return candidate.to_string();
+        }
+    }
+    "libx264".to_string()
+}
+
+pub fn recommend_tier(cores: usize, ram_gb: f64, has_hw_encoder: bool) -> String {
+    if cores <= 4 || ram_gb < 7.5 {
+        "eco".to_string()
+    } else if (cores >= 10 && ram_gb >= 15.0) || (has_hw_encoder && cores >= 8 && ram_gb >= 15.0) {
+        "studio".to_string()
+    } else {
+        "balanced".to_string()
+    }
+}
+
+pub fn resolve_runtime_config(
+    hw: &HardwareProfile,
+    settings: &PerformanceSettings,
+) -> EffectiveRuntimeConfig {
+    let tier = match settings.profile.trim().to_ascii_lowercase().as_str() {
+        "eco" => "eco".to_string(),
+        "balanced" => "balanced".to_string(),
+        "studio" => "studio".to_string(),
+        _ => hw.recommended_tier.clone(),
+    };
+
+    let encoder = match settings.video_encoder.trim() {
+        "" | "auto" => hw.preferred_encoder.clone(),
+        requested if hw.available_encoders.iter().any(|e| e == requested) => requested.to_string(),
+        _ => hw.preferred_encoder.clone(),
+    };
+    let has_hw = encoder != "libx264";
+    let cores = hw.logical_cores.max(2);
+
+    let (
+        record_fps,
+        record_scale_height,
+        ffmpeg_threads,
+        x264_preset,
+        quality_crf,
+        default_whisper_model,
+        whisper_cpu_threads,
+        whisper_beam_size,
+        tier_reduced_effects,
+    ) = match tier.as_str() {
+        "eco" => (
+            24,
+            Some(720),
+            (cores / 2).max(2),
+            "ultrafast".to_string(),
+            26,
+            "base".to_string(),
+            (cores / 2).max(2),
+            1,
+            true,
+        ),
+        "studio" => (
+            if has_hw { 60 } else { 30 },
+            None,
+            0,
+            "fast".to_string(),
+            19,
+            "small".to_string(),
+            cores.saturating_sub(1).max(4),
+            5,
+            false,
+        ),
+        _ => (
+            30,
+            None,
+            ((cores * 3) / 4).max(2),
+            "veryfast".to_string(),
+            23,
+            "small".to_string(),
+            cores.saturating_sub(2).max(2),
+            2,
+            false,
+        ),
+    };
+
+    let whisper_model = match settings.whisper_model.trim() {
+        "" | "auto" => default_whisper_model,
+        m @ ("tiny" | "base" | "small" | "medium") => m.to_string(),
+        _ => default_whisper_model,
+    };
+
+    let whisper_device = match settings.whisper_device.trim().to_ascii_lowercase().as_str() {
+        "cuda" => "cuda".to_string(),
+        _ => "cpu".to_string(),
+    };
+
+    EffectiveRuntimeConfig {
+        tier,
+        encoder,
+        record_fps,
+        record_scale_height,
+        ffmpeg_threads,
+        x264_preset,
+        quality_crf,
+        whisper_model,
+        whisper_device,
+        whisper_cpu_threads,
+        whisper_beam_size,
+        reduced_effects: settings.reduced_effects || tier_reduced_effects,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recommends_and_resolves_low_mid_high_tiers() {
+        let low_hw = HardwareProfile {
+            logical_cores: 4,
+            total_ram_gb: 4.0,
+            available_encoders: vec!["libx264".to_string()],
+            preferred_encoder: "libx264".to_string(),
+            recommended_tier: recommend_tier(4, 4.0, false),
+        };
+        assert_eq!(low_hw.recommended_tier, "eco");
+        let low_cfg = resolve_runtime_config(&low_hw, &PerformanceSettings::default());
+        assert_eq!(low_cfg.tier, "eco");
+        assert_eq!(low_cfg.record_fps, 24);
+        assert_eq!(low_cfg.record_scale_height, Some(720));
+        assert_eq!(low_cfg.whisper_model, "base");
+        assert_eq!(low_cfg.whisper_beam_size, 1);
+        assert!(low_cfg.reduced_effects);
+
+        let mid_hw = HardwareProfile {
+            logical_cores: 8,
+            total_ram_gb: 12.0,
+            available_encoders: vec!["h264_qsv".to_string(), "libx264".to_string()],
+            preferred_encoder: "h264_qsv".to_string(),
+            recommended_tier: recommend_tier(8, 12.0, true),
+        };
+        assert_eq!(mid_hw.recommended_tier, "balanced");
+        let mid_cfg = resolve_runtime_config(&mid_hw, &PerformanceSettings::default());
+        assert_eq!(mid_cfg.tier, "balanced");
+        assert_eq!(mid_cfg.encoder, "h264_qsv");
+        assert_eq!(mid_cfg.record_fps, 30);
+        assert_eq!(mid_cfg.record_scale_height, None);
+
+        let high_hw = HardwareProfile {
+            logical_cores: 12,
+            total_ram_gb: 19.7,
+            available_encoders: vec![
+                "h264_nvenc".to_string(),
+                "h264_qsv".to_string(),
+                "libx264".to_string(),
+            ],
+            preferred_encoder: "h264_nvenc".to_string(),
+            recommended_tier: recommend_tier(12, 19.7, true),
+        };
+        assert_eq!(high_hw.recommended_tier, "studio");
+        let high_cfg = resolve_runtime_config(&high_hw, &PerformanceSettings::default());
+        assert_eq!(high_cfg.tier, "studio");
+        assert_eq!(high_cfg.encoder, "h264_nvenc");
+        assert_eq!(high_cfg.record_fps, 60);
+        assert_eq!(high_cfg.quality_crf, 19);
+        assert_eq!(high_cfg.whisper_beam_size, 5);
+        assert!(!high_cfg.reduced_effects);
+    }
+
+    #[test]
+    fn explicit_overrides_apply_safely() {
+        let hw = HardwareProfile {
+            logical_cores: 12,
+            total_ram_gb: 20.0,
+            available_encoders: vec!["h264_nvenc".to_string(), "libx264".to_string()],
+            preferred_encoder: "h264_nvenc".to_string(),
+            recommended_tier: "studio".to_string(),
+        };
+        let settings = PerformanceSettings {
+            profile: "eco".to_string(),
+            video_encoder: "libx264".to_string(),
+            whisper_model: "tiny".to_string(),
+            whisper_device: "cpu".to_string(),
+            reduced_effects: true,
+        };
+        let cfg = resolve_runtime_config(&hw, &settings);
+        assert_eq!(cfg.tier, "eco");
+        assert_eq!(cfg.encoder, "libx264");
+        assert_eq!(cfg.whisper_model, "tiny");
+        assert_eq!(cfg.whisper_device, "cpu");
+        assert!(cfg.reduced_effects);
+    }
+}

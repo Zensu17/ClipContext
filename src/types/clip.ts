@@ -36,12 +36,52 @@ export interface SttEngineStatus {
   install_hint: string;
 }
 
+export interface HardwareProfile {
+  logical_cores: number;
+  total_ram_gb: number;
+  available_encoders: string[];
+  preferred_encoder: string;
+  recommended_tier: "eco" | "balanced" | "studio" | string;
+}
+
+export interface PerformanceSettings {
+  profile: "auto" | "eco" | "balanced" | "studio" | string;
+  video_encoder: string;
+  whisper_model: string;
+  whisper_device: string;
+  reduced_effects: boolean;
+}
+
+export interface EffectiveRuntimeConfig {
+  tier: "eco" | "balanced" | "studio" | string;
+  encoder: string;
+  record_fps: number;
+  record_scale_height: number | null;
+  ffmpeg_threads: number;
+  x264_preset: string;
+  quality_crf: number;
+  whisper_model: string;
+  whisper_device: string;
+  whisper_cpu_threads: number;
+  whisper_beam_size: number;
+  reduced_effects: boolean;
+}
+
+export interface PerformanceConfigBundle {
+  hardware: HardwareProfile;
+  settings: PerformanceSettings;
+  effective: EffectiveRuntimeConfig;
+}
+
 export interface EnvironmentStatus {
   data_dir: string;
   db_path: string;
   ffmpeg: FfmpegStatus;
   audio_devices: string[];
   stt: SttEngineStatus;
+  hardware: HardwareProfile;
+  settings: PerformanceSettings;
+  effective: EffectiveRuntimeConfig;
 }
 
 export interface RecordingStatus {

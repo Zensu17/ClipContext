@@ -1,3 +1,4 @@
+use crate::hardware::PerformanceSettings;
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -115,6 +116,10 @@ impl Database {
                  notes,
                  tags,
                  transcript_text
+             );
+             CREATE TABLE IF NOT EXISTS app_settings (
+                 key TEXT PRIMARY KEY,
+                 value TEXT NOT NULL
              );",
         )
         .map_err(|e| format!("Failed to initialize database schema: {}", e))?;
@@ -388,6 +393,41 @@ impl Database {
             .ok_or_else(|| format!("Clip disappeared after transcript update: {}", id))
     }
 
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>, String> {
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned".to_string())?;
+        conn.query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![key],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("Failed to read setting {}: {}", key, e))
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "Database lock poisoned".to_string())?;
+        conn.execute(
+            "INSERT INTO app_settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )
+        .map_err(|e| format!("Failed to save setting {}: {}", key, e))?;
+        Ok(())
+    }
+
+    pub fn load_performance_settings(&self) -> Result<PerformanceSettings, String> {
+        let Some(raw) = self.get_setting("performance_settings")? else {
+            return Ok(PerformanceSettings::default());
+        };
+        Ok(serde_json::from_str(&raw).unwrap_or_default())
+    }
+
+    pub fn save_performance_settings(&self, settings: &PerformanceSettings) -> Result<(), String> {
+        let json = serde_json::to_string(settings)
+            .map_err(|e| format!("Failed to serialize performance settings: {}", e))?;
+        self.set_setting("performance_settings", &json)
+    }
+
     pub fn delete_clip(&self, id: &str) -> Result<DeletedClipPaths, String> {
         let conn = self.conn.lock().map_err(|_| "Database lock poisoned".to_string())?;
         let tx = conn
@@ -525,5 +565,27 @@ mod tests {
             .list_clips(Some("payments"), None)
             .expect("fts after delete")
             .is_empty());
+    }
+
+    #[test]
+    fn persists_performance_settings() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        assert_eq!(
+            db.load_performance_settings().expect("default settings"),
+            PerformanceSettings::default()
+        );
+
+        let custom = PerformanceSettings {
+            profile: "studio".to_string(),
+            video_encoder: "h264_nvenc".to_string(),
+            whisper_model: "small".to_string(),
+            whisper_device: "cpu".to_string(),
+            reduced_effects: true,
+        };
+        db.save_performance_settings(&custom).expect("save settings");
+        assert_eq!(
+            db.load_performance_settings().expect("reload settings"),
+            custom
+        );
     }
 }

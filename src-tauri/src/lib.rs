@@ -1,6 +1,7 @@
 mod db;
 mod export;
 mod ffmpeg;
+mod hardware;
 mod paths;
 mod transcribe;
 
@@ -10,6 +11,10 @@ use ffmpeg::{
     check_ffmpeg, export_clip, generate_thumbnail, list_audio_devices, probe_media,
     start_recording as spawn_recording, stop_recording as finish_recording, FfmpegStatus,
     RecordingSession,
+};
+use hardware::{
+    detect_hardware_profile, resolve_runtime_config, EffectiveRuntimeConfig, HardwareProfile,
+    PerformanceConfigBundle, PerformanceSettings,
 };
 use paths::AppPaths;
 use serde::{Deserialize, Serialize};
@@ -32,6 +37,7 @@ pub struct AppState {
     pub db: Database,
     pub paths: AppPaths,
     pub active_recording: Mutex<Option<RecordingSession>>,
+    pub hardware: Mutex<Option<HardwareProfile>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,6 +47,9 @@ pub struct EnvironmentStatus {
     pub ffmpeg: FfmpegStatus,
     pub audio_devices: Vec<String>,
     pub stt: SttEngineStatus,
+    pub hardware: HardwareProfile,
+    pub settings: PerformanceSettings,
+    pub effective: EffectiveRuntimeConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,20 +59,75 @@ pub struct RecordingStatus {
     pub started_at_ms: Option<i64>,
 }
 
+async fn resolve_hardware_cached(state: &State<'_, AppState>) -> Result<HardwareProfile, String> {
+    if let Some(hw) = state
+        .hardware
+        .lock()
+        .map_err(|_| "Hardware lock poisoned".to_string())?
+        .clone()
+    {
+        return Ok(hw);
+    }
+
+    let hw = tauri::async_runtime::spawn_blocking(detect_hardware_profile)
+        .await
+        .map_err(|e| format!("Hardware detection task failed: {}", e))?;
+
+    let mut guard = state
+        .hardware
+        .lock()
+        .map_err(|_| "Hardware lock poisoned".to_string())?;
+    *guard = Some(hw.clone());
+    Ok(hw)
+}
+
+async fn resolve_effective_config(state: &State<'_, AppState>) -> Result<PerformanceConfigBundle, String> {
+    let hardware = resolve_hardware_cached(state).await?;
+    let settings = state.db.load_performance_settings()?;
+    let effective = resolve_runtime_config(&hardware, &settings);
+    Ok(PerformanceConfigBundle {
+        hardware,
+        settings,
+        effective,
+    })
+}
+
+#[tauri::command]
+async fn get_performance_config(state: State<'_, AppState>) -> Result<PerformanceConfigBundle, String> {
+    resolve_effective_config(&state).await
+}
+
+#[tauri::command]
+async fn save_performance_settings(
+    settings: PerformanceSettings,
+    state: State<'_, AppState>,
+) -> Result<PerformanceConfigBundle, String> {
+    state.db.save_performance_settings(&settings)?;
+    resolve_effective_config(&state).await
+}
+
 #[tauri::command]
 async fn get_environment_status(state: State<'_, AppState>) -> Result<EnvironmentStatus, String> {
     let data_dir = state.paths.root.to_string_lossy().to_string();
     let db_path = state.paths.db_path.to_string_lossy().to_string();
+    let bundle = resolve_effective_config(&state).await?;
 
-    tauri::async_runtime::spawn_blocking(move || EnvironmentStatus {
-        data_dir,
-        db_path,
-        ffmpeg: check_ffmpeg(),
-        audio_devices: list_audio_devices(),
-        stt: detect_stt_engine(),
+    let (ffmpeg, audio_devices, stt) = tauri::async_runtime::spawn_blocking(move || {
+        (check_ffmpeg(), list_audio_devices(), detect_stt_engine())
     })
     .await
-    .map_err(|e| format!("Environment check task failed: {}", e))
+    .map_err(|e| format!("Environment check task failed: {}", e))?;
+
+    Ok(EnvironmentStatus {
+        data_dir,
+        db_path,
+        ffmpeg,
+        audio_devices,
+        stt,
+        hardware: bundle.hardware,
+        settings: bundle.settings,
+        effective: bundle.effective,
+    })
 }
 
 #[tauri::command]
@@ -102,12 +166,24 @@ fn get_clip(id: String, state: State<'_, AppState>) -> Result<Option<ClipRecord>
 }
 
 #[tauri::command]
-fn start_recording(
+async fn start_recording(
     title: String,
     tags: String,
     audio_device: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<RecordingStatus, String> {
+    {
+        let guard = state
+            .active_recording
+            .lock()
+            .map_err(|_| "Recording lock poisoned".to_string())?;
+        if guard.is_some() {
+            return Err("A recording is already active.".to_string());
+        }
+    }
+
+    let config = resolve_effective_config(&state).await?.effective;
+
     let mut guard = state
         .active_recording
         .lock()
@@ -130,7 +206,7 @@ fn start_recording(
         tags.trim().to_string(),
         output_path,
         audio_device.as_deref(),
-        30,
+        &config,
     )?;
     let started_at_ms = session.started_at_ms;
     *guard = Some(session);
@@ -344,20 +420,28 @@ async fn transcribe_clip_local(
     let temp_dir = state.paths.exports_dir.clone();
     let total_ms = clip.duration_ms.max(0) as u64;
     let clip_id_for_event = id.clone();
+    let config = resolve_effective_config(&state).await?.effective;
 
     let segments = tauri::async_runtime::spawn_blocking(move || {
-        transcribe_clip_with_progress(&video_path, &language, &temp_dir, |stage, current_ms, count| {
-            let _ = app.emit(
-                "transcribe-progress",
-                TranscribeProgress {
-                    clip_id: clip_id_for_event.clone(),
-                    stage: stage.to_string(),
-                    current_ms,
-                    total_ms,
-                    segments_count: count,
-                },
-            );
-        })
+        transcribe_clip_with_progress(
+            &video_path,
+            &language,
+            &temp_dir,
+            &config,
+            None,
+            |stage, current_ms, count| {
+                let _ = app.emit(
+                    "transcribe-progress",
+                    TranscribeProgress {
+                        clip_id: clip_id_for_event.clone(),
+                        stage: stage.to_string(),
+                        current_ms,
+                        total_ms,
+                        segments_count: count,
+                    },
+                );
+            },
+        )
     })
     .await
     .map_err(|e| format!("Transcription task failed: {}", e))??;
@@ -433,6 +517,7 @@ async fn export_video_clip(
         None
     };
 
+    let config = resolve_effective_config(&state).await?.effective;
     let output_for_worker = output_path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let res = export_clip(
@@ -441,6 +526,7 @@ async fn export_video_clip(
             start_sec.max(0.0),
             end_sec,
             temp_srt.as_deref(),
+            &config,
         );
         if let Some(srt_file) = temp_srt {
             let _ = std::fs::remove_file(srt_file);
@@ -519,9 +605,12 @@ pub fn run() {
             db,
             paths,
             active_recording: Mutex::new(None),
+            hardware: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             get_environment_status,
+            get_performance_config,
+            save_performance_settings,
             get_recording_status,
             list_clips,
             get_clip,

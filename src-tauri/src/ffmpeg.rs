@@ -1,3 +1,4 @@
+use crate::hardware::EffectiveRuntimeConfig;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -98,13 +99,83 @@ pub fn parse_dshow_audio_devices(stderr: &str) -> Vec<String> {
     devices
 }
 
+pub fn push_video_encoder_args(
+    cmd: &mut Command,
+    encoder: &str,
+    preset: &str,
+    crf: u8,
+    threads: usize,
+    for_recording: bool,
+) {
+    match encoder {
+        "h264_nvenc" => {
+            let nv_preset = if for_recording { "p1" } else { "p4" };
+            cmd.args([
+                "-c:v",
+                "h264_nvenc",
+                "-preset",
+                nv_preset,
+                "-rc",
+                "vbr",
+                "-cq",
+                &crf.to_string(),
+                "-pix_fmt",
+                "yuv420p",
+            ]);
+        }
+        "h264_qsv" => {
+            cmd.args([
+                "-c:v",
+                "h264_qsv",
+                "-preset",
+                "veryfast",
+                "-global_quality",
+                &crf.to_string(),
+                "-pix_fmt",
+                "yuv420p",
+            ]);
+        }
+        "h264_amf" => {
+            cmd.args([
+                "-c:v",
+                "h264_amf",
+                "-quality",
+                "speed",
+                "-rc",
+                "cqp",
+                "-qp_i",
+                &crf.to_string(),
+                "-qp_p",
+                &crf.to_string(),
+                "-pix_fmt",
+                "yuv420p",
+            ]);
+        }
+        _ => {
+            cmd.args([
+                "-c:v",
+                "libx264",
+                "-preset",
+                preset,
+                "-crf",
+                &crf.to_string(),
+                "-pix_fmt",
+                "yuv420p",
+            ]);
+            if threads > 0 {
+                cmd.args(["-threads", &threads.to_string()]);
+            }
+        }
+    }
+}
+
 pub fn start_recording(
     clip_id: String,
     title: String,
     tags: String,
     output_path: PathBuf,
     audio_device: Option<&str>,
-    fps: u32,
+    config: &EffectiveRuntimeConfig,
 ) -> Result<RecordingSession, String> {
     let mut cmd = command_hidden("ffmpeg");
     cmd.args([
@@ -114,7 +185,7 @@ pub fn start_recording(
         "-f",
         "gdigrab",
         "-framerate",
-        &fps.to_string(),
+        &config.record_fps.to_string(),
         "-i",
         "desktop",
     ]);
@@ -124,16 +195,23 @@ pub fn start_recording(
         cmd.args(["-f", "dshow", "-i", &format!("audio={}", dev)]);
     }
 
-    cmd.args([
-        "-vf",
-        "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "ultrafast",
-        "-pix_fmt",
-        "yuv420p",
-    ]);
+    let scale_filter = match config.record_scale_height {
+        Some(h) => format!(
+            "scale=-2:'min(ih,{})':flags=fast_bilinear,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            h
+        ),
+        None => "scale=trunc(iw/2)*2:trunc(ih/2)*2".to_string(),
+    };
+    cmd.args(["-vf", &scale_filter]);
+
+    push_video_encoder_args(
+        &mut cmd,
+        &config.encoder,
+        &config.x264_preset,
+        config.quality_crf,
+        config.ffmpeg_threads,
+        true,
+    );
 
     if clean_audio.is_some() {
         cmd.args(["-c:a", "aac", "-b:a", "128k"]);
@@ -260,6 +338,24 @@ pub fn export_clip(
     start_sec: f64,
     end_sec: Option<f64>,
     srt_path: Option<&Path>,
+    config: &EffectiveRuntimeConfig,
+) -> Result<(), String> {
+    let first_try = run_export_once(input_path, output_path, start_sec, end_sec, srt_path, config, &config.encoder);
+    if first_try.is_ok() || config.encoder == "libx264" {
+        return first_try;
+    }
+    // Retry once with software libx264 if a hardware encoder fails at runtime.
+    run_export_once(input_path, output_path, start_sec, end_sec, srt_path, config, "libx264")
+}
+
+fn run_export_once(
+    input_path: &Path,
+    output_path: &Path,
+    start_sec: f64,
+    end_sec: Option<f64>,
+    srt_path: Option<&Path>,
+    config: &EffectiveRuntimeConfig,
+    encoder: &str,
 ) -> Result<(), String> {
     let mut cmd = command_hidden("ffmpeg");
     cmd.args(["-hide_banner", "-loglevel", "error"]);
@@ -290,20 +386,17 @@ pub fn export_clip(
         cmd.args(["-vf", &format!("subtitles='{}'", file_name)]);
     }
 
-    cmd.args([
-        "-c:v",
-        "libx264",
-        "-preset",
-        "fast",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "aac",
-        "-movflags",
-        "+faststart",
-        "-y",
-    ])
-    .arg(output_path);
+    push_video_encoder_args(
+        &mut cmd,
+        encoder,
+        &config.x264_preset,
+        config.quality_crf,
+        config.ffmpeg_threads,
+        false,
+    );
+
+    cmd.args(["-c:a", "aac", "-movflags", "+faststart", "-y"])
+        .arg(output_path);
 
     let out = cmd
         .output()
@@ -385,11 +478,42 @@ mod tests {
         )
         .expect("write srt");
 
-        export_clip(&src_mp4, &out_mp4, 0.0, Some(1.0), Some(&srt_file)).expect("export with srt");
+        let test_cfg = EffectiveRuntimeConfig {
+            tier: "balanced".to_string(),
+            encoder: "libx264".to_string(),
+            record_fps: 30,
+            record_scale_height: None,
+            ffmpeg_threads: 2,
+            x264_preset: "veryfast".to_string(),
+            quality_crf: 23,
+            whisper_model: "small".to_string(),
+            whisper_device: "cpu".to_string(),
+            whisper_cpu_threads: 2,
+            whisper_beam_size: 2,
+            reduced_effects: false,
+        };
+        export_clip(&src_mp4, &out_mp4, 0.0, Some(1.0), Some(&srt_file), &test_cfg)
+            .expect("export with srt");
         assert!(out_mp4.exists());
         let out_probe = probe_media(&out_mp4).expect("probe exported");
         assert!(out_probe.duration_ms >= 700);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn builds_expected_encoder_flags() {
+        let mut nv = Command::new("ffmpeg");
+        push_video_encoder_args(&mut nv, "h264_nvenc", "fast", 19, 0, false);
+        let nv_args: Vec<String> = nv.get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        assert!(nv_args.contains(&"h264_nvenc".to_string()));
+        assert!(nv_args.contains(&"p4".to_string()));
+
+        let mut sw = Command::new("ffmpeg");
+        push_video_encoder_args(&mut sw, "libx264", "ultrafast", 26, 2, true);
+        let sw_args: Vec<String> = sw.get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        assert!(sw_args.contains(&"libx264".to_string()));
+        assert!(sw_args.contains(&"-threads".to_string()));
+        assert!(sw_args.contains(&"2".to_string()));
     }
 }

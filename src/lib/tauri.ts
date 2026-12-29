@@ -4,6 +4,8 @@ import type {
   ClipRecord,
   ClipSummary,
   EnvironmentStatus,
+  PerformanceConfigBundle,
+  PerformanceSettings,
   RecordingStatus,
   TranscriptSegment,
 } from "../types/clip";
@@ -19,6 +21,16 @@ export function resolveAssetUrl(filePath: string | null): string | null {
 
 export async function getEnvironmentStatus(): Promise<EnvironmentStatus> {
   return invoke<EnvironmentStatus>("get_environment_status");
+}
+
+export async function getPerformanceConfig(): Promise<PerformanceConfigBundle> {
+  return invoke<PerformanceConfigBundle>("get_performance_config");
+}
+
+export async function savePerformanceSettings(
+  settings: PerformanceSettings,
+): Promise<PerformanceConfigBundle> {
+  return invoke<PerformanceConfigBundle>("save_performance_settings", { settings });
 }
 
 export async function getRecordingStatus(): Promise<RecordingStatus> {
