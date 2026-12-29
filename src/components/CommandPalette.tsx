@@ -4,6 +4,7 @@ import {
   Film,
   FolderUp,
   HelpCircle,
+  Home,
   Keyboard,
   Languages,
   Moon,
@@ -18,6 +19,7 @@ import { useTranslation } from "react-i18next";
 
 export interface CommandPaletteActions {
   hasClip: boolean;
+  onGoHome: () => void;
   onRecord: () => void;
   onImport: () => void;
   onStartTour: () => void;
@@ -91,6 +93,13 @@ export default function CommandPalette({
               heading={t("command.groupActions")}
               className="mb-2 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:opacity-60"
             >
+              <Command.Item
+                onSelect={() => run(actions.onGoHome)}
+                className="flex cursor-pointer items-center gap-2 rounded-[6px] px-2.5 py-2 data-[selected=true]:bg-[var(--accent-soft)]"
+              >
+                <Home className="h-3.5 w-3.5" aria-hidden="true" />
+                {t("header.homeTooltip")}
+              </Command.Item>
               <Command.Item
                 onSelect={() => run(actions.onRecord)}
                 className="flex cursor-pointer items-center gap-2 rounded-[6px] px-2.5 py-2 data-[selected=true]:bg-[var(--accent-soft)]"

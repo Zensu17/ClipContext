@@ -10,6 +10,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { formatTimestamp } from "../lib/format";
 import type { AspectRatioId, BlurRegion, ClipEditPlan } from "../types/clip";
+import { StudioSlider, StudioSwitch } from "./StudioControls";
 
 interface VideoEditPaneProps {
   clipId: string;
@@ -100,15 +101,14 @@ export function VideoEditPane({
               <span>Noise threshold</span>
               <span className="font-mono-readout">{noiseDb} dB</span>
             </label>
-            <input
+            <StudioSlider
               id="silence-db"
-              type="range"
+              ariaLabel="Noise threshold"
               min={-50}
               max={-18}
               step={1}
               value={noiseDb}
-              onChange={(e) => setNoiseDb(Number(e.target.value))}
-              className="studio-slider w-full"
+              onValueChange={setNoiseDb}
             />
           </div>
 
@@ -117,15 +117,14 @@ export function VideoEditPane({
               <span>Minimum pause length</span>
               <span className="font-mono-readout">{minSilenceSec.toFixed(1)}s</span>
             </label>
-            <input
+            <StudioSlider
               id="silence-dur"
-              type="range"
+              ariaLabel="Minimum pause length"
               min={0.4}
               max={2.5}
               step={0.1}
               value={minSilenceSec}
-              onChange={(e) => setMinSilenceSec(Number(e.target.value))}
-              className="studio-slider w-full"
+              onValueChange={setMinSilenceSec}
             />
           </div>
         </div>
@@ -208,15 +207,16 @@ export function VideoEditPane({
             <Mic className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
             <h3 className="text-sm font-semibold">Studio Voice Polish</h3>
           </div>
-          <label className="flex min-h-[32px] items-center gap-2 text-xs">
-            <input
-              type="checkbox"
+          <div className="flex min-h-[32px] items-center gap-2.5 text-xs">
+            <StudioSwitch
+              id="voice-enhance-switch"
               checked={edits.voice_enhance}
-              onChange={(e) => onEditsChange({ ...edits, voice_enhance: e.target.checked })}
-              className="h-4 w-4"
+              onCheckedChange={(checked) => onEditsChange({ ...edits, voice_enhance: checked })}
             />
-            <span>Reduce laptop mic noise & normalize volume (highpass + afftdn + loudnorm)</span>
-          </label>
+            <label htmlFor="voice-enhance-switch">
+              Reduce laptop mic noise &amp; normalize volume (highpass + afftdn + loudnorm)
+            </label>
+          </div>
         </div>
       </section>
 

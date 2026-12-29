@@ -8,6 +8,7 @@ import {
   SUBTITLE_PRESETS,
 } from "../lib/subtitlePresets";
 import type { SubtitleStyle } from "../types/clip";
+import { StudioSlider, StudioSwitch } from "./StudioControls";
 
 interface SubtitleStyleStudioProps {
   style: SubtitleStyle;
@@ -212,15 +213,14 @@ export function SubtitleStyleStudio({
                 </select>
               </div>
 
-              <label className="flex min-h-[36px] items-center gap-2 self-end text-xs font-medium">
-                <input
-                  type="checkbox"
+              <div className="flex min-h-[36px] items-center gap-2.5 self-end text-xs font-medium">
+                <StudioSwitch
+                  id="sub-uppercase"
                   checked={style.uppercase}
-                  onChange={(e) => onChange({ ...style, uppercase: e.target.checked })}
-                  className="h-4 w-4"
+                  onCheckedChange={(checked) => onChange({ ...style, uppercase: checked })}
                 />
-                ALL CAPS
-              </label>
+                <label htmlFor="sub-uppercase">ALL CAPS</label>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -301,15 +301,15 @@ export function SubtitleStyleStudio({
                   <span>Vertical margin</span>
                   <span className="font-mono-readout">{style.margin_v}px</span>
                 </label>
-                <input
+                <StudioSlider
                   id="sub-margin-v"
-                  type="range"
+                  ariaLabel="Vertical margin"
                   min={24}
                   max={220}
                   step={2}
                   value={style.margin_v}
-                  onChange={(e) => onChange({ ...style, margin_v: Number(e.target.value) })}
-                  className="studio-slider mt-1.5 w-full"
+                  onValueChange={(val) => onChange({ ...style, margin_v: val })}
+                  className="mt-1"
                 />
               </div>
 
@@ -318,17 +318,15 @@ export function SubtitleStyleStudio({
                   <span>Max chars / line</span>
                   <span className="font-mono-readout">{style.max_chars_per_line}</span>
                 </label>
-                <input
+                <StudioSlider
                   id="sub-chars"
-                  type="range"
+                  ariaLabel="Max chars per line"
                   min={26}
                   max={56}
                   step={2}
                   value={style.max_chars_per_line}
-                  onChange={(e) =>
-                    onChange({ ...style, max_chars_per_line: Number(e.target.value) })
-                  }
-                  className="studio-slider mt-1.5 w-full"
+                  onValueChange={(val) => onChange({ ...style, max_chars_per_line: val })}
+                  className="mt-1"
                 />
               </div>
             </div>

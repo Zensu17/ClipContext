@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { EnvironmentStatus, PerformanceSettings } from "../types/clip";
+import { StudioSwitch } from "./StudioControls";
 
 interface EnvironmentDrawerProps {
   open: boolean;
@@ -303,17 +304,16 @@ export function EnvironmentDrawer({
                     </div>
                   </div>
 
-                  <label className="flex min-h-[34px] items-center gap-2 rounded-[7px] border px-3 py-2 text-xs" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}>
-                    <input
-                      type="checkbox"
+                  <div className="flex min-h-[34px] items-center gap-2.5 rounded-[7px] border px-3 py-2 text-xs" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}>
+                    <StudioSwitch
+                      id="reduced-effects-switch"
                       checked={draft.reduced_effects}
-                      onChange={(e) =>
-                        setDraft((prev) => ({ ...prev, reduced_effects: e.target.checked }))
+                      onCheckedChange={(checked) =>
+                        setDraft((prev) => ({ ...prev, reduced_effects: checked }))
                       }
-                      className="h-4 w-4"
                     />
-                    <span>{t("settings.reducedEffects")}</span>
-                  </label>
+                    <label htmlFor="reduced-effects-switch">{t("settings.reducedEffects")}</label>
+                  </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
                     {saveMessage ? (

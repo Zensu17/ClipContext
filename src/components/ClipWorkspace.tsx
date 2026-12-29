@@ -1,18 +1,16 @@
 import {
   CheckCircle2,
+  ChevronLeft,
   Copy,
   FileCode2,
   FileText,
   Film,
   FolderOpen,
-  HelpCircle,
+  Home,
   Keyboard,
   Scissors,
-  Sparkles,
   Subtitles,
   Trash2,
-  Upload,
-  Video,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
@@ -24,6 +22,7 @@ import { useEditorStore } from "../store/useEditorStore";
 import type {
   ClipEditPlan,
   ClipRecord,
+  ClipSummary,
   EffectiveRuntimeConfig,
   KeepRange,
   SttEngineStatus,
@@ -32,6 +31,7 @@ import type {
 } from "../types/clip";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ExportPane } from "./ExportPane";
+import { HomeDashboard } from "./HomeDashboard";
 import { InteractiveTimeline } from "./InteractiveTimeline";
 import { SubtitleStyleStudio } from "./SubtitleStyleStudio";
 import { TranscriptPane } from "./TranscriptPane";
@@ -77,6 +77,9 @@ interface ClipWorkspaceProps {
   onImportVideo: () => void;
   onOpenShortcuts: () => void;
   onStartTour: () => void;
+  onGoHome: () => void;
+  recentClips: ClipSummary[];
+  onSelectClip: (id: string) => void;
   activeTab: StudioTab;
   onTabChange: (tab: StudioTab) => void;
 }
@@ -106,6 +109,9 @@ export function ClipWorkspace({
   onImportVideo,
   onOpenShortcuts,
   onStartTour,
+  onGoHome,
+  recentClips,
+  onSelectClip,
   activeTab,
   onTabChange,
 }: ClipWorkspaceProps) {
@@ -229,81 +235,15 @@ export function ClipWorkspace({
 
   if (!clip) {
     return (
-      <main className="flex flex-1 items-center justify-center overflow-y-auto p-6 lg:p-10">
-        <div className="w-full max-w-2xl space-y-6">
-          <div className="space-y-2 text-center">
-            <h2 className="text-2xl font-semibold tracking-tight">{t("onboarding.title")}</h2>
-            <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-              {t("onboarding.subtitle")}
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="studio-card space-y-2 p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--accent)" }}>
-                <Video className="h-4 w-4" aria-hidden="true" />
-                {t("onboarding.step1Title")}
-              </div>
-              <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                {t("onboarding.step1Desc")}
-              </p>
-            </div>
-            <div className="studio-card space-y-2 p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--accent)" }}>
-                <Sparkles className="h-4 w-4" aria-hidden="true" />
-                {t("onboarding.step2Title")}
-              </div>
-              <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                {t("onboarding.step2Desc")}
-              </p>
-            </div>
-            <div className="studio-card space-y-2 p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: "var(--accent)" }}>
-                <Scissors className="h-4 w-4" aria-hidden="true" />
-                {t("onboarding.step3Title")}
-              </div>
-              <p className="text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-                {t("onboarding.step3Desc")}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-center gap-2.5">
-            <button
-              type="button"
-              onClick={onStartRecord}
-              className="btn-accent flex min-h-[40px] items-center gap-2 px-4 text-xs font-semibold"
-            >
-              <Video className="h-4 w-4" aria-hidden="true" />
-              {t("header.record")}
-            </button>
-            <button
-              type="button"
-              onClick={onImportVideo}
-              className="control-surface flex min-h-[40px] items-center gap-2 px-4 text-xs font-semibold"
-            >
-              <Upload className="h-4 w-4" aria-hidden="true" />
-              {t("header.import")} Video
-            </button>
-            <button
-              type="button"
-              onClick={onStartTour}
-              className="control-surface flex min-h-[40px] items-center gap-2 px-3.5 text-xs font-medium"
-            >
-              <HelpCircle className="h-4 w-4" aria-hidden="true" />
-              {t("onboarding.startTour")}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenShortcuts}
-              className="control-surface flex min-h-[40px] items-center gap-2 px-3.5 text-xs font-medium"
-            >
-              <Keyboard className="h-4 w-4" aria-hidden="true" />
-              {t("onboarding.shortcuts")}
-            </button>
-          </div>
-        </div>
-      </main>
+      <HomeDashboard
+        recentClips={recentClips}
+        effectiveConfig={effectiveConfig}
+        onSelectClip={onSelectClip}
+        onStartRecord={onStartRecord}
+        onImportVideo={onImportVideo}
+        onStartTour={onStartTour}
+        onOpenShortcuts={onOpenShortcuts}
+      />
     );
   }
 
@@ -361,12 +301,24 @@ export function ClipWorkspace({
         style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-surface)" }}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="truncate text-base font-semibold tracking-tight">{clip.title}</h2>
-            <p className="font-mono-readout text-[11px]" style={{ color: "var(--text-secondary)" }}>
-              {formatDuration(clip.duration_ms)} · {formatFileSize(clip.file_size_bytes)} ·{" "}
-              {clip.transcript_segments.length} captions
-            </p>
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={onGoHome}
+              className="control-surface flex min-h-[30px] shrink-0 items-center gap-1 px-2 text-[11px] font-medium"
+              title={t("header.homeTooltip")}
+            >
+              <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              <Home className="h-3 w-3" aria-hidden="true" />
+              <span className="hidden sm:inline">{t("home.backHome")}</span>
+            </button>
+            <div className="min-w-0">
+              <h2 className="truncate text-base font-semibold tracking-tight">{clip.title}</h2>
+              <p className="font-mono-readout text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                {formatDuration(clip.duration_ms)} · {formatFileSize(clip.file_size_bytes)} ·{" "}
+                {clip.transcript_segments.length} captions
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -470,7 +422,7 @@ export function ClipWorkspace({
       {/* Split studio body: pinned Stage+Timeline left, independently scrolling 5-tab Inspector right */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden xl:flex-row">
         <div
-          className="flex shrink-0 flex-col gap-3 border-b p-3 xl:w-[54%] xl:overflow-y-auto xl:border-r xl:border-b-0"
+          className="flex min-h-0 flex-col gap-3 overflow-y-auto border-b p-3 xl:w-[54%] xl:shrink-0 xl:border-r xl:border-b-0"
           style={{ borderColor: "var(--border-subtle)" }}
         >
           <VideoStage

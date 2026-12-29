@@ -24,6 +24,7 @@ import {
   splitBalancedWordLines,
 } from "../lib/subtitlePresets";
 import { useEditorStore } from "../store/useEditorStore";
+import { StudioSlider } from "./StudioControls";
 import type {
   BlurRegion,
   ClipEditPlan,
@@ -303,13 +304,13 @@ export function VideoStage({
   const aspectClassStyle = useMemo<React.CSSProperties>(() => {
     switch (edits.aspect_ratio) {
       case "9:16":
-        return { aspectRatio: "9 / 16", height: "min(44vh, 380px)", width: "auto", maxWidth: "100%" };
+        return { aspectRatio: "9 / 16", height: "100%", width: "auto", maxWidth: "100%", maxHeight: "100%" };
       case "4:5":
-        return { aspectRatio: "4 / 5", height: "min(44vh, 380px)", width: "auto", maxWidth: "100%" };
+        return { aspectRatio: "4 / 5", height: "100%", width: "auto", maxWidth: "100%", maxHeight: "100%" };
       case "1:1":
-        return { aspectRatio: "1 / 1", height: "min(44vh, 370px)", width: "auto", maxWidth: "100%" };
+        return { aspectRatio: "1 / 1", height: "100%", width: "auto", maxWidth: "100%", maxHeight: "100%" };
       default:
-        return { aspectRatio: "16 / 9", width: "100%", maxHeight: "min(44vh, 390px)" };
+        return { aspectRatio: "16 / 9", maxHeight: "100%", maxWidth: "100%", height: "100%", width: "auto" };
     }
   }, [edits.aspect_ratio]);
 
@@ -439,10 +440,10 @@ export function VideoStage({
       : "object-contain";
 
   return (
-    <div ref={outerRef} data-tour="stage" className="studio-card overflow-hidden">
+    <div ref={outerRef} data-tour="stage" className="studio-card flex shrink-0 flex-col overflow-hidden">
       {/* Top status bar */}
       <div
-        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
         style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-surface)" }}
       >
         <div className="flex flex-wrap items-center gap-2" style={{ color: "var(--text-secondary)" }}>
@@ -480,9 +481,9 @@ export function VideoStage({
         </button>
       </div>
 
-      {/* Cinema framing wrapper */}
+      {/* Bounded cinema framing wrapper so transport bar is NEVER clipped */}
       <div
-        className="flex w-full items-center justify-center p-2"
+        className="flex h-[clamp(200px,36vh,360px)] w-full shrink-0 items-center justify-center overflow-hidden p-2 xl:h-[clamp(220px,38vh,380px)]"
         style={{ backgroundColor: "var(--bg-stage)" }}
       >
         <div
@@ -523,6 +524,18 @@ export function VideoStage({
               style={{ color: "var(--text-secondary)" }}
             >
               {t("stage.desktopOnlyPlayback")}
+            </div>
+          )}
+
+          {/* Subtle centered play indicator when paused */}
+          {videoUrl && !isPlaying && !drawingBlur && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center"
+            >
+              <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-white shadow-lg ring-1 ring-white/20">
+                <Play className="ml-0.5 h-5 w-5 fill-current" />
+              </span>
             </div>
           )}
 
@@ -636,9 +649,9 @@ export function VideoStage({
         </div>
       </div>
 
-      {/* Custom Studio Transport Bar */}
+      {/* Custom Studio Transport Bar (always visible, shrink-0) */}
       <div
-        className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-3 py-2"
         style={{
           borderColor: "var(--border-subtle)",
           backgroundColor: "var(--bg-surface)",
@@ -753,19 +766,17 @@ export function VideoStage({
                 <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
               )}
             </button>
-            <input
-              type="range"
-              aria-label="Volume"
+            <StudioSlider
+              ariaLabel="Volume"
               min={0}
               max={1}
               step={0.05}
               value={muted ? 0 : volume}
-              onChange={(e) => {
-                const v = Number(e.target.value);
+              onValueChange={(v) => {
                 setVolume(v);
                 if (v > 0 && muted) setMuted(false);
               }}
-              className="studio-slider hidden w-16 sm:block"
+              className="hidden w-16 sm:flex"
             />
           </div>
 

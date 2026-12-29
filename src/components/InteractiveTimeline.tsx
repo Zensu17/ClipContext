@@ -104,6 +104,7 @@ export function InteractiveTimeline({
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState(1);
   const [scrubbing, setScrubbing] = useState(false);
+  const [hoverInfo, setHoverInfo] = useState<{ pct: number; ms: number } | null>(null);
 
   const safeDur = Math.max(100, durationMs);
   const keptTotalMs = keepRanges.reduce(
@@ -213,8 +214,15 @@ export function InteractiveTimeline({
             seekFromClientX(e.clientX);
           }}
           onPointerMove={(e) => {
+            const el = trackRef.current;
+            if (el) {
+              const rect = el.getBoundingClientRect();
+              const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+              setHoverInfo({ pct: ratio * 100, ms: Math.round(ratio * safeDur) });
+            }
             if (scrubbing) seekFromClientX(e.clientX);
           }}
+          onPointerLeave={() => setHoverInfo(null)}
           onPointerUp={() => setScrubbing(false)}
           onPointerCancel={() => setScrubbing(false)}
           className="relative h-[86px] cursor-pointer select-none overflow-hidden rounded-[8px] border"
@@ -301,6 +309,18 @@ export function InteractiveTimeline({
               );
             })}
           </div>
+
+          {hoverInfo && !scrubbing && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 z-10 w-px bg-white/40"
+              style={{ left: `${hoverInfo.pct}%` }}
+            >
+              <span className="font-mono-readout absolute top-0.5 left-1 rounded bg-black/80 px-1 py-0.5 text-[9px] whitespace-nowrap text-white">
+                {formatTimestamp(hoverInfo.ms)}
+              </span>
+            </div>
+          )}
 
           <PlayheadLine safeDur={safeDur} />
         </div>

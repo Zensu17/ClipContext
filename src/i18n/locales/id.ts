@@ -7,6 +7,9 @@ export const id = {
   },
   header: {
     clips: "Klip",
+    home: "Beranda",
+    homeTooltip: "Kembali ke Beranda",
+    toggleSidebar: "Tampilkan / sembunyikan Library Klip",
     record: "Rekam Layar",
     stopRecord: "Stop Rekam",
     saving: "Menyimpan...",
@@ -150,5 +153,11 @@ export const id = {
     tiktokApplied: "Preset TikTok / Reels (9:16) diterapkan!",
     youtubeApplied: "Preset YouTube / Presentasi (16:9) diterapkan!",
     aiCopied: "Konteks AI (Markdown + Timestamp) disalin!",
+  },
+  home: {
+    recentClips: "Klip Terbaru",
+    openClip: "Buka",
+    totalClips: "terbaru",
+    backHome: "Beranda",
   },
 } as const;

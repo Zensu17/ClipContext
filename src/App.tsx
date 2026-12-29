@@ -106,6 +106,13 @@ export function App() {
   const [busyAction, setBusyAction] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [sidebarMobileOpen, setSidebarMobileOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(() => {
+    try {
+      return localStorage.getItem("clipcontext-sidebar") !== "closed";
+    } catch {
+      return true;
+    }
+  });
   const [draggingFile, setDraggingFile] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
@@ -546,6 +553,23 @@ export function App() {
     void startClipContextTour(i18n.language.startsWith("id"), Boolean(selectedClip));
   };
 
+  const handleGoHome = () => {
+    setSelectedId(null);
+    setSelectedClip(null);
+  };
+
+  const handleToggleDesktopSidebar = () => {
+    setDesktopSidebarOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("clipcontext-sidebar", next ? "open" : "closed");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
   const sidebarNode = (
     <ClipSidebar
       clips={clips}
@@ -598,6 +622,9 @@ export function App() {
       onImportVideo={() => void handleImportVideo()}
       onOpenShortcuts={() => setShortcutsOpen(true)}
       onStartTour={handleStartTour}
+      onGoHome={handleGoHome}
+      recentClips={clips.slice(0, 6)}
+      onSelectClip={setSelectedId}
     />
   );
 
@@ -612,8 +639,12 @@ export function App() {
           busyAction={busyAction}
           recorderPanelOpen={recorderOpen}
           sidebarOpen={sidebarMobileOpen}
+          desktopSidebarOpen={desktopSidebarOpen}
+          isHome={!selectedClip}
           effectiveConfig={env?.effective ?? null}
           onToggleSidebar={() => setSidebarMobileOpen((v) => !v)}
+          onToggleDesktopSidebar={handleToggleDesktopSidebar}
+          onGoHome={handleGoHome}
           onToggleTheme={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
           onOpenRecorderPanel={() => setRecorderOpen((v) => !v)}
           onStopRecording={handleStopRecording}
@@ -667,18 +698,22 @@ export function App() {
 
         {/* Desktop resizable split layout */}
         <div className="hidden min-h-0 flex-1 lg:flex">
-          <Group orientation="horizontal" className="h-full w-full">
-            <Panel defaultSize="24%" minSize="18%" maxSize="36%">
-              {sidebarNode}
-            </Panel>
-            <Separator
-              className="w-1.5 cursor-col-resize transition-colors hover:bg-[var(--accent)]"
-              style={{ backgroundColor: "transparent" }}
-            />
-            <Panel minSize="55%">
-              <div className="flex h-full min-h-0 flex-col">{workspaceNode}</div>
-            </Panel>
-          </Group>
+          {desktopSidebarOpen ? (
+            <Group orientation="horizontal" className="h-full w-full">
+              <Panel defaultSize="24%" minSize="18%" maxSize="36%">
+                {sidebarNode}
+              </Panel>
+              <Separator
+                className="w-1.5 cursor-col-resize transition-colors hover:bg-[var(--accent)]"
+                style={{ backgroundColor: "transparent" }}
+              />
+              <Panel minSize="55%">
+                <div className="flex h-full min-h-0 flex-col">{workspaceNode}</div>
+              </Panel>
+            </Group>
+          ) : (
+            <div className="flex h-full min-h-0 w-full flex-col">{workspaceNode}</div>
+          )}
         </div>
 
         {/* Mobile/tablet stacked layout */}
@@ -709,6 +744,7 @@ export function App() {
               onOpenChange={setCommandOpen}
               actions={{
                 hasClip: Boolean(selectedClip),
+                onGoHome: handleGoHome,
                 onRecord: () => setRecorderOpen(true),
                 onImport: () => void handleImportVideo(),
                 onStartTour: handleStartTour,

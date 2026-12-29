@@ -1,8 +1,11 @@
 import {
   FolderUp,
   HelpCircle,
+  Home,
   Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Search,
   Settings,
   Square,
@@ -23,8 +26,12 @@ interface HeaderBarProps {
   busyAction: boolean;
   recorderPanelOpen: boolean;
   sidebarOpen: boolean;
+  desktopSidebarOpen: boolean;
+  isHome: boolean;
   effectiveConfig: EffectiveRuntimeConfig | null;
   onToggleSidebar: () => void;
+  onToggleDesktopSidebar: () => void;
+  onGoHome: () => void;
   onToggleTheme: () => void;
   onOpenRecorderPanel: () => void;
   onStopRecording: () => void;
@@ -41,8 +48,12 @@ export function HeaderBar({
   busyAction,
   recorderPanelOpen,
   sidebarOpen,
+  desktopSidebarOpen,
+  isHome,
   effectiveConfig,
   onToggleSidebar,
+  onToggleDesktopSidebar,
+  onGoHome,
   onToggleTheme,
   onOpenRecorderPanel,
   onStopRecording,
@@ -69,22 +80,57 @@ export function HeaderBar({
         borderColor: "var(--border-subtle)",
       }}
     >
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2">
         <button
           type="button"
           onClick={onToggleSidebar}
           aria-expanded={sidebarOpen}
           aria-controls="clip-library-rail"
-          className="control-surface flex min-h-[38px] items-center gap-1.5 px-3 text-sm font-medium lg:hidden"
+          className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium lg:hidden"
         >
           <Menu className="h-4 w-4" aria-hidden="true" />
           {t("header.clips")}
         </button>
 
-        <div className="flex items-center gap-2.5">
-          <BrandMark />
-          <h1 className="text-base font-semibold tracking-tight">{t("app.title")}</h1>
-        </div>
+        <UiTooltip label={t("header.toggleSidebar")}>
+          <button
+            type="button"
+            onClick={onToggleDesktopSidebar}
+            aria-label={t("header.toggleSidebar")}
+            className="control-surface hidden h-[36px] w-[36px] items-center justify-center lg:flex"
+          >
+            {desktopSidebarOpen ? (
+              <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        </UiTooltip>
+
+        <UiTooltip label={t("header.homeTooltip")}>
+          <button
+            type="button"
+            onClick={onGoHome}
+            className="flex items-center gap-2 rounded-[7px] px-1.5 py-1 transition-colors hover:bg-[var(--bg-elevated)]"
+          >
+            <BrandMark />
+            <h1 className="text-base font-semibold tracking-tight">{t("app.title")}</h1>
+          </button>
+        </UiTooltip>
+
+        <UiTooltip label={t("header.homeTooltip")}>
+          <button
+            type="button"
+            onClick={onGoHome}
+            aria-current={isHome ? "page" : undefined}
+            className={`hidden min-h-[32px] items-center gap-1.5 px-2.5 text-xs font-medium sm:flex ${
+              isHome ? "btn-accent" : "control-surface"
+            }`}
+          >
+            <Home className="h-3.5 w-3.5" aria-hidden="true" />
+            {t("header.home")}
+          </button>
+        </UiTooltip>
 
         {recording && (
           <div

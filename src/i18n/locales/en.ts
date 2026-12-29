@@ -7,6 +7,9 @@ export const en = {
   },
   header: {
     clips: "Clips",
+    home: "Home",
+    homeTooltip: "Back to Home Dashboard",
+    toggleSidebar: "Toggle Clip Library sidebar",
     record: "Record Screen",
     stopRecord: "Stop Recording",
     saving: "Saving...",
@@ -150,5 +153,11 @@ export const en = {
     tiktokApplied: "TikTok / Reels (9:16) preset applied!",
     youtubeApplied: "YouTube / Demo (16:9) preset applied!",
     aiCopied: "AI context (Markdown + timestamps) copied!",
+  },
+  home: {
+    recentClips: "Recent Clips",
+    openClip: "Open",
+    totalClips: "recent",
+    backHome: "Home",
   },
 } as const;

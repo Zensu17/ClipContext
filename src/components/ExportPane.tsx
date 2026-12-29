@@ -14,6 +14,7 @@ import type {
   SubtitleExportProgressEvent,
   SubtitleStyle,
 } from "../types/clip";
+import { StudioSwitch } from "./StudioControls";
 
 interface ExportPaneProps {
   clip: ClipRecord;
@@ -340,24 +341,23 @@ export function ExportPane({
             />
           </div>
 
-          <label className="flex min-h-[38px] items-center gap-2 text-sm">
-            <input
-              type="checkbox"
+          <div className="flex min-h-[38px] items-center gap-2.5 text-sm">
+            <StudioSwitch
+              id="exp-burn-switch"
               checked={burnSubtitles}
               disabled={!hasTranscript || exportingVideo}
-              onChange={(e) => setBurnSubtitles(e.target.checked)}
-              className="h-4 w-4"
+              onCheckedChange={setBurnSubtitles}
             />
-            <span>
+            <label htmlFor="exp-burn-switch">
               Burn styled subtitles (.ass · {getPresetMeta(subtitleStyle.preset).label} ·{" "}
               {SUBTITLE_ANIMATIONS.find((a) => a.id === subtitleStyle.animation)?.label ?? "Static"})
-            </span>
-          </label>
+            </label>
+          </div>
         </div>
 
         {!hasTranscript && (
           <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-            Add or transcribe captions in the Captions & Style tab to enable subtitle burn-in.
+            Add or transcribe captions in the Transcript tab to enable subtitle burn-in.
           </p>
         )}
 

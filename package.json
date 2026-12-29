@@ -11,6 +11,8 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@radix-ui/react-slider": "^1.7.3",
+    "@radix-ui/react-switch": "^1.4.8",
     "@radix-ui/react-tooltip": "^1.5.3",
     "@tauri-apps/api": "^2.5.0",
     "@tauri-apps/plugin-dialog": "^2.2.0",
