@@ -17,6 +17,8 @@ import type { ClipSummary, EffectiveRuntimeConfig } from "../types/clip";
 interface HomeDashboardProps {
   recentClips: ClipSummary[];
   effectiveConfig: EffectiveRuntimeConfig | null;
+  isWebPlayground?: boolean;
+  onLaunchDemo?: () => void;
   onSelectClip: (id: string) => void;
   onStartRecord: () => void;
   onImportVideo: () => void;
@@ -27,6 +29,8 @@ interface HomeDashboardProps {
 export function HomeDashboard({
   recentClips,
   effectiveConfig,
+  isWebPlayground = false,
+  onLaunchDemo,
   onSelectClip,
   onStartRecord,
   onImportVideo,
@@ -73,10 +77,22 @@ export function HomeDashboard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {isWebPlayground && onLaunchDemo && (
+              <button
+                type="button"
+                onClick={onLaunchDemo}
+                className="btn-accent flex min-h-[40px] items-center gap-2 px-4 text-xs font-semibold"
+              >
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+                {t("playground.tryDemo")}
+              </button>
+            )}
             <button
               type="button"
               onClick={onStartRecord}
-              className="btn-accent flex min-h-[40px] items-center gap-2 px-4 text-xs font-semibold"
+              className={`flex min-h-[40px] items-center gap-2 px-4 text-xs font-semibold ${
+                isWebPlayground && onLaunchDemo ? "control-surface" : "btn-accent"
+              }`}
             >
               <Video className="h-4 w-4" aria-hidden="true" />
               {t("header.record")}

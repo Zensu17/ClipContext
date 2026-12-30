@@ -45,6 +45,26 @@ import {
   updateClipMeta,
 } from "./lib/tauri";
 import {
+  createDemoClip,
+  DEMO_CLIP_ID,
+  filterClipsClient,
+  importBrowserVideoFile,
+  pickBrowserFile,
+  revokeBrowserClipUrls,
+  startBrowserScreenRecording,
+  type BrowserRecordingSession,
+} from "./lib/webPlayground";
+import {
+  autoSplitSegmentsClient,
+  formatAiContextClient,
+  formatAssClient,
+  formatSrtClient,
+  formatVttClient,
+  parseSrtText,
+  remapSegmentsForEdits,
+  triggerBrowserDownload,
+} from "./lib/webSubtitles";
+import {
   DEFAULT_SUBTITLE_STYLE,
   type ClipEditPlan,
   type ClipRecord,
@@ -101,6 +121,10 @@ export function App() {
   const inTauri = isTauriRuntime();
   const isDesktop = useIsDesktop();
   const selectedClipRef = useRef<ClipRecord | null>(null);
+  const webRecorderRef = useRef<BrowserRecordingSession | null>(null);
+  const [webClips, setWebClips] = useState<ClipRecord[]>(() =>
+    inTauri ? [] : [createDemoClip()],
+  );
   const [theme, setTheme] = useState<"dark" | "light">(readInitialTheme);
   const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyle>(readInitialSubtitleStyle);
   const [activeTab, setActiveTab] = useState<StudioTab>("transcript");
@@ -264,6 +288,17 @@ export function App() {
   }, [inTauri, refreshEnv]);
 
   useEffect(() => {
+    if (inTauri) return;
+    setClips(filterClipsClient(webClips, searchQuery, activeTag));
+    setAllClipsForTags(filterClipsClient(webClips, "", null));
+    setListLoading(false);
+    if (selectedId) {
+      const found = webClips.find((c) => c.id === selectedId) ?? null;
+      setSelectedClip(found);
+    }
+  }, [inTauri, webClips, searchQuery, activeTag, selectedId]);
+
+  useEffect(() => {
     if (!inTauri) return;
     const timer = window.setTimeout(() => {
       void refreshClips(searchQuery, activeTag);
@@ -272,8 +307,14 @@ export function App() {
   }, [inTauri, searchQuery, activeTag, refreshClips]);
 
   useEffect(() => {
-    if (!inTauri || !selectedId) {
+    if (!selectedId) {
       setSelectedClip(null);
+      return;
+    }
+    if (!inTauri) {
+      const found = webClips.find((c) => c.id === selectedId) ?? null;
+      setSelectedClip(found);
+      setClipLoading(false);
       return;
     }
     let cancelled = false;
@@ -333,7 +374,22 @@ export function App() {
 
   const handleStartRecording = async (title: string, tags: string, audioDevice: string | null) => {
     if (!inTauri) {
-      setGlobalError("Screen recording requires launching ClipContext via npm run tauri dev.");
+      setGlobalError(null);
+      setBusyAction(true);
+      try {
+        const session = await startBrowserScreenRecording();
+        webRecorderRef.current = session;
+        setRecording(true);
+        setRecordingStartedMs(Date.now());
+        setRecorderOpen(false);
+        toast.info("Browser screen recording started.");
+      } catch (err) {
+        const msg = String(err);
+        setGlobalError(msg);
+        toast.error("Could not start browser screen recording.");
+      } finally {
+        setBusyAction(false);
+      }
       return;
     }
     setGlobalError(null);
@@ -353,6 +409,27 @@ export function App() {
   };
 
   const handleStopRecording = async () => {
+    if (!inTauri) {
+      const session = webRecorderRef.current;
+      webRecorderRef.current = null;
+      setRecording(false);
+      setRecordingStartedMs(null);
+      if (!session) return;
+      setBusyAction(true);
+      try {
+        const file = await session.stop();
+        const { clip } = await importBrowserVideoFile(file, undefined, "screen-recording");
+        setWebClips((prev) => [clip, ...prev]);
+        setSelectedId(clip.id);
+        setSelectedClip(clip);
+        toast.success("Browser recording added to playground.");
+      } catch (err) {
+        toast.error(String(err));
+      } finally {
+        setBusyAction(false);
+      }
+      return;
+    }
     setGlobalError(null);
     setBusyAction(true);
     try {
@@ -426,9 +503,59 @@ export function App() {
     };
   }, [inTauri, handleImportVideoPath]);
 
+  const handleImportBrowserFile = useCallback(async (file: File) => {
+    setGlobalError(null);
+    setBusyAction(true);
+    try {
+      const { clip } = await importBrowserVideoFile(file);
+      setWebClips((prev) => [clip, ...prev]);
+      setSelectedId(clip.id);
+      setSelectedClip(clip);
+      toast.success("Video loaded in Web Playground.");
+    } catch (err) {
+      setGlobalError(String(err));
+      toast.error("Failed to load browser video.");
+    } finally {
+      setBusyAction(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (inTauri) return;
+    const supported = /\.(mp4|mkv|mov|webm|avi)$/i;
+    const onDragOver = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      setDraggingFile(true);
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (e.relatedTarget === null) setDraggingFile(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      e.preventDefault();
+      setDraggingFile(false);
+      const file = Array.from(e.dataTransfer?.files ?? []).find((f) => supported.test(f.name));
+      if (file) {
+        void handleImportBrowserFile(file);
+      } else {
+        toast.info("Drop a video file (.mp4, .mkv, .mov, .webm, or .avi).");
+      }
+    };
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, [inTauri, handleImportBrowserFile]);
+
   const handleImportVideo = async () => {
     if (!inTauri) {
-      setGlobalError("Video import requires launching ClipContext via npm run tauri dev.");
+      const file = await pickBrowserFile("video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.mkv,.avi");
+      if (!file) return;
+      await handleImportBrowserFile(file);
       return;
     }
     setGlobalError(null);
@@ -443,6 +570,13 @@ export function App() {
   };
 
   const handleSaveMeta = async (id: string, title: string, notes: string, tags: string) => {
+    if (!inTauri) {
+      const now = new Date().toISOString();
+      setWebClips((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, title, notes, tags, updated_at: now } : c)),
+      );
+      return;
+    }
     setBusyAction(true);
     try {
       const updated = await updateClipMeta(id, title, notes, tags);
@@ -454,6 +588,14 @@ export function App() {
   };
 
   const handleSaveEdits = async (id: string, edits: ClipEditPlan) => {
+    if (!inTauri) {
+      const now = new Date().toISOString();
+      setWebClips((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, edits, updated_at: now } : c)),
+      );
+      useEditorStore.getState().markSaved();
+      return;
+    }
     setBusyAction(true);
     try {
       const updated = await updateClipEdits(id, edits);
@@ -465,6 +607,9 @@ export function App() {
   };
 
   const handleDetectSilence = async (id: string, noiseDb: number, minSilenceSec: number) => {
+    if (!inTauri) {
+      throw new Error("FFmpeg silence detection is available in ClipContext Desktop.");
+    }
     setBusyAction(true);
     try {
       return await detectClipSilence(id, noiseDb, minSilenceSec);
@@ -474,6 +619,24 @@ export function App() {
   };
 
   const handleSaveTranscript = async (id: string, segments: TranscriptSegment[]) => {
+    if (!inTauri) {
+      const now = new Date().toISOString();
+      const transcript_text = segments.map((s) => s.text).join(" ");
+      setWebClips((prev) =>
+        prev.map((c) =>
+          c.id === id
+            ? {
+                ...c,
+                transcript_segments: segments,
+                transcript_text,
+                transcript_status: segments.length > 0 ? "manual" : "none",
+                updated_at: now,
+              }
+            : c,
+        ),
+      );
+      return;
+    }
     setBusyAction(true);
     try {
       const updated = await saveTranscript(id, segments);
@@ -485,6 +648,22 @@ export function App() {
   };
 
   const handleAutoSplit = async (id: string, maxCharsPerLine: number) => {
+    if (!inTauri) {
+      const now = new Date().toISOString();
+      setWebClips((prev) =>
+        prev.map((c) => {
+          if (c.id !== id) return c;
+          const nextSegs = autoSplitSegmentsClient(c.transcript_segments, maxCharsPerLine);
+          return {
+            ...c,
+            transcript_segments: nextSegs,
+            transcript_text: nextSegs.map((s) => s.text).join(" "),
+            updated_at: now,
+          };
+        }),
+      );
+      return;
+    }
     setBusyAction(true);
     try {
       const updated = await autoSplitTranscript(id, maxCharsPerLine);
@@ -496,6 +675,32 @@ export function App() {
   };
 
   const handleImportSrt = async (id: string) => {
+    if (!inTauri) {
+      const file = await pickBrowserFile(".srt,.vtt,text/plain");
+      if (!file) return;
+      const raw = await file.text();
+      const parsed = parseSrtText(raw);
+      if (parsed.length === 0) {
+        toast.error("No valid captions found in the selected subtitle file.");
+        return;
+      }
+      const now = new Date().toISOString();
+      setWebClips((prev) =>
+        prev.map((c) =>
+          c.id === id
+            ? {
+                ...c,
+                transcript_segments: parsed,
+                transcript_text: parsed.map((s) => s.text).join(" "),
+                transcript_status: "manual",
+                updated_at: now,
+              }
+            : c,
+        ),
+      );
+      toast.success(`Imported ${parsed.length} caption segments.`);
+      return;
+    }
     const picked = await pickSrtFile();
     if (!picked) return;
     setBusyAction(true);
@@ -513,6 +718,11 @@ export function App() {
     language: string,
     initialPrompt: string,
   ) => {
+    if (!inTauri) {
+      throw new Error(
+        "Local Whisper transcription runs in ClipContext Desktop. Use Import .srt, Add, or AI Polish here.",
+      );
+    }
     setBusyAction(true);
     try {
       const updated = await transcribeClipLocal(id, language, initialPrompt);
@@ -531,6 +741,9 @@ export function App() {
     style: SubtitleStyle,
     edits: ClipEditPlan,
   ) => {
+    if (!inTauri) {
+      throw new Error("MP4 rendering with FFmpeg runs in ClipContext Desktop.");
+    }
     setBusyAction(true);
     try {
       if (useEditorStore.getState().dirty) {
@@ -545,6 +758,7 @@ export function App() {
   };
 
   const handleCancelExport = async () => {
+    if (!inTauri) return;
     await cancelExport();
   };
 
@@ -555,6 +769,34 @@ export function App() {
     destinationPath: string | null,
     edits?: ClipEditPlan,
   ) => {
+    if (!inTauri) {
+      const clip = webClips.find((c) => c.id === id);
+      if (!clip || clip.transcript_segments.length === 0) {
+        throw new Error("Cannot export subtitles: clip has no transcript segments.");
+      }
+      const plan = edits ?? clip.edits;
+      const speed = plan?.speed ?? 1.0;
+      const keepRanges = plan?.keep_ranges ?? [];
+      const remapped =
+        keepRanges.length > 0 || Math.abs(speed - 1.0) >= 0.01
+          ? remapSegmentsForEdits(clip.transcript_segments, keepRanges, speed)
+          : clip.transcript_segments;
+      const content =
+        format === "ass"
+          ? formatAssClient(remapped, style, plan?.aspect_ratio ?? "original")
+          : format === "vtt"
+            ? formatVttClient(remapped, style.max_chars_per_line)
+            : formatSrtClient(remapped, style.max_chars_per_line);
+      const slug =
+        clip.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 40) || "clip";
+      const fileName = `${slug}.${format}`;
+      triggerBrowserDownload(fileName, content, "text/plain;charset=utf-8");
+      return fileName;
+    }
     setBusyAction(true);
     try {
       return await exportSubtitleFile(id, format, style, destinationPath, edits);
@@ -564,6 +806,12 @@ export function App() {
   };
 
   const handleCopyAiContext = async (id: string) => {
+    if (!inTauri) {
+      const clip = webClips.find((c) => c.id === id);
+      if (!clip) return;
+      await navigator.clipboard.writeText(formatAiContextClient(clip));
+      return;
+    }
     const text = await getAiContextText(id);
     await navigator.clipboard.writeText(text);
   };
@@ -598,6 +846,17 @@ export function App() {
   };
 
   const handleDeleteClip = async (id: string) => {
+    if (!inTauri) {
+      const target = webClips.find((c) => c.id === id);
+      if (target) revokeBrowserClipUrls(target);
+      setWebClips((prev) => prev.filter((c) => c.id !== id));
+      if (selectedId === id) {
+        setSelectedId(null);
+        setSelectedClip(null);
+      }
+      toast.success("Clip removed from playground.");
+      return;
+    }
     setBusyAction(true);
     try {
       await deleteClip(id);
@@ -610,6 +869,30 @@ export function App() {
     } finally {
       setBusyAction(false);
     }
+  };
+
+  const handleLaunchDemo = () => {
+    const existing = webClips.find((c) => c.id === DEMO_CLIP_ID);
+    if (existing) {
+      setSelectedId(existing.id);
+      setSelectedClip(existing);
+      return;
+    }
+    const fresh = createDemoClip();
+    setWebClips((prev) => [fresh, ...prev]);
+    setSelectedId(fresh.id);
+    setSelectedClip(fresh);
+  };
+
+  const handleResetDemo = () => {
+    webClips.forEach((c) => revokeBrowserClipUrls(c));
+    const fresh = createDemoClip();
+    setWebClips([fresh]);
+    setSelectedId(fresh.id);
+    setSelectedClip(fresh);
+    setSearchQuery("");
+    setActiveTag(null);
+    toast.success("Demo playground reset.");
   };
 
   const handleStartTour = () => {
@@ -688,6 +971,8 @@ export function App() {
       onGoHome={handleGoHome}
       recentClips={clips.slice(0, 6)}
       onSelectClip={setSelectedId}
+      isWebPlayground={!inTauri}
+      onLaunchDemo={handleLaunchDemo}
     />
   );
 
@@ -720,14 +1005,37 @@ export function App() {
         {!inTauri && (
           <div
             role="status"
-            className="border-b px-4 py-2 text-xs"
+            className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-xs"
             style={{
               backgroundColor: "var(--bg-elevated)",
               borderColor: "var(--border-subtle)",
               color: "var(--text-secondary)",
             }}
           >
-            {t("app.browserNotice")}
+            <span>{t("playground.banner")}</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleLaunchDemo}
+                className="btn-accent min-h-[28px] px-2.5 text-[11px] font-medium"
+              >
+                {t("playground.tryDemo")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleImportVideo()}
+                className="control-surface min-h-[28px] px-2.5 text-[11px] font-medium"
+              >
+                {t("playground.importLocal")}
+              </button>
+              <button
+                type="button"
+                onClick={handleResetDemo}
+                className="control-surface min-h-[28px] px-2.5 text-[11px] font-medium"
+              >
+                {t("playground.resetDemo")}
+              </button>
+            </div>
           </div>
         )}
 

@@ -63,6 +63,7 @@ export function ExportPane({
   onCopyAiContext,
 }: ExportPaneProps) {
   const { t } = useTranslation();
+  const inTauri = isTauriRuntime();
   const hasTranscript = clip.transcript_segments.length > 0;
   const [burnSubtitles, setBurnSubtitles] = useState(hasTranscript);
   const [exportingVideo, setExportingVideo] = useState(false);
@@ -289,19 +290,38 @@ export function ExportPane({
             <Film className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
             <h3 className="text-sm font-semibold">Export Video (MP4)</h3>
           </div>
-          {effectiveConfig && (
+          {inTauri ? (
+            effectiveConfig && (
+              <span
+                className="font-mono-readout rounded-[6px] border px-2 py-0.5 text-[11px]"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-elevated)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                {effectiveConfig.encoder} · {effectiveConfig.tier}
+              </span>
+            )
+          ) : (
             <span
-              className="font-mono-readout rounded-[6px] border px-2 py-0.5 text-[11px]"
+              className="rounded-full border px-2.5 py-0.5 text-[10px] font-medium"
               style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-elevated)",
-                color: "var(--text-secondary)",
+                borderColor: "rgba(245, 158, 11, 0.45)",
+                backgroundColor: "rgba(245, 158, 11, 0.12)",
+                color: "#f59e0b",
               }}
             >
-              {effectiveConfig.encoder} · {effectiveConfig.tier}
+              {t("playground.desktopOnly")}
             </span>
           )}
         </div>
+
+        {!inTauri && (
+          <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+            {t("playground.mp4DesktopHint")}
+          </p>
+        )}
 
         <div className="flex flex-wrap gap-2 text-[11px] font-mono-readout" style={{ color: "var(--text-secondary)" }}>
           <span>Parts: {Math.max(1, edits.keep_ranges.length)}</span>
@@ -366,7 +386,7 @@ export function ExportPane({
           <button
             type="button"
             onClick={handleVideoExport}
-            disabled={busy || exportingVideo}
+            disabled={!inTauri || busy || exportingVideo}
             className="btn-accent flex min-h-[40px] items-center gap-2 px-4 text-sm"
           >
             <Download className="h-4 w-4" aria-hidden="true" />
@@ -469,17 +489,23 @@ export function ExportPane({
             className="btn-accent flex min-h-[38px] items-center gap-2 px-4 text-sm"
           >
             <Download className="h-4 w-4" aria-hidden="true" />
-            {exportingSub ? "Exporting..." : `Quick Export .${subFormat}`}
+            {exportingSub
+              ? "Exporting..."
+              : inTauri
+                ? `Quick Export .${subFormat}`
+                : `Download .${subFormat}`}
           </button>
 
-          <button
-            type="button"
-            disabled={!hasTranscript || exportingSub || busy}
-            onClick={() => void handleSubtitleExport(true)}
-            className="control-surface min-h-[38px] px-4 text-sm font-medium"
-          >
-            Save As...
-          </button>
+          {inTauri && (
+            <button
+              type="button"
+              disabled={!hasTranscript || exportingSub || busy}
+              onClick={() => void handleSubtitleExport(true)}
+              className="control-surface min-h-[38px] px-4 text-sm font-medium"
+            >
+              Save As...
+            </button>
+          )}
         </div>
 
         {subProgress && exportingSub && (
@@ -498,18 +524,20 @@ export function ExportPane({
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-[7px] border p-3 text-xs" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-elevated)" }}>
             <div className="min-w-0 flex-1">
               <span className="font-medium" style={{ color: "var(--success)" }}>
-                Subtitle exported:
+                {inTauri ? "Subtitle exported:" : "Subtitle downloaded:"}
               </span>{" "}
               <span className="font-mono-readout break-all">{subOutput}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => void onOpenPath(subOutput)}
-              className="control-surface flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium"
-            >
-              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              Show File
-            </button>
+            {inTauri && (
+              <button
+                type="button"
+                onClick={() => void onOpenPath(subOutput)}
+                className="control-surface flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium"
+              >
+                <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                Show File
+              </button>
+            )}
           </div>
         )}
       </section>

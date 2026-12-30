@@ -18,7 +18,17 @@ export function isTauriRuntime(): boolean {
 }
 
 export function resolveAssetUrl(filePath: string | null): string | null {
-  if (!filePath || !isTauriRuntime()) return null;
+  if (!filePath) return null;
+  if (
+    filePath.startsWith("blob:") ||
+    filePath.startsWith("data:") ||
+    filePath.startsWith("http://") ||
+    filePath.startsWith("https://") ||
+    filePath.startsWith("web-demo://")
+  ) {
+    return filePath;
+  }
+  if (!isTauriRuntime()) return null;
   return convertFileSrc(filePath);
 }
 

@@ -77,6 +77,7 @@ export function TranscriptPane({
   onTranscribeLocal,
 }: TranscriptPaneProps) {
   const { t, i18n } = useTranslation();
+  const inTauri = isTauriRuntime();
   const [rows, setRows] = useState<EditableSegment[]>([]);
   const [language, setLanguage] = useState(() =>
     i18n.language.startsWith("id") ? "id" : "auto",
@@ -428,7 +429,8 @@ export function TranscriptPane({
           <button
             type="button"
             onClick={handleTranscribe}
-            disabled={busy || transcribing}
+            disabled={!inTauri || busy || transcribing}
+            title={!inTauri ? t("playground.whisperDesktopHint") : undefined}
             className="btn-accent flex min-h-[36px] items-center gap-1.5 px-3 text-xs"
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />

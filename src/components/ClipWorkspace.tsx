@@ -17,7 +17,8 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { formatDuration, formatFileSize } from "../lib/format";
-import { getClipWaveform, resolveAssetUrl } from "../lib/tauri";
+import { getClipWaveform, isTauriRuntime, resolveAssetUrl } from "../lib/tauri";
+import { getWebClipWaveform, WEB_DEMO_URL } from "../lib/webPlayground";
 import { useEditorStore } from "../store/useEditorStore";
 import type {
   ClipEditPlan,
@@ -87,6 +88,8 @@ interface ClipWorkspaceProps {
   onSelectClip: (id: string) => void;
   activeTab: StudioTab;
   onTabChange: (tab: StudioTab) => void;
+  isWebPlayground?: boolean;
+  onLaunchDemo?: () => void;
 }
 
 export function ClipWorkspace({
@@ -119,6 +122,8 @@ export function ClipWorkspace({
   onSelectClip,
   activeTab,
   onTabChange,
+  isWebPlayground = false,
+  onLaunchDemo,
 }: ClipWorkspaceProps) {
   const { t } = useTranslation();
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -158,6 +163,11 @@ export function ClipWorkspace({
     setTags(clip.tags);
     setNotes(clip.notes);
     hydrate(clip.id, clip.edits, clip.duration_ms);
+
+    if (!isTauriRuntime()) {
+      setWaveform(getWebClipWaveform(clip.id));
+      return;
+    }
 
     const cached = waveformCache.get(clip.id);
     if (cached) {
@@ -208,7 +218,16 @@ export function ClipWorkspace({
       if (e.code === "Space") {
         e.preventDefault();
         const video = videoRef.current;
-        if (!video) return;
+        if (!video) {
+          if (clip.file_path === WEB_DEMO_URL) {
+            const st = useEditorStore.getState();
+            if (!st.isPlaying && st.playheadMs >= clip.duration_ms - 80) {
+              st.setPlayheadMs(0);
+            }
+            st.setIsPlaying(!st.isPlaying);
+          }
+          return;
+        }
         if (video.paused) void video.play().catch(() => undefined);
         else video.pause();
         return;
@@ -265,6 +284,8 @@ export function ClipWorkspace({
       <HomeDashboard
         recentClips={recentClips}
         effectiveConfig={effectiveConfig}
+        isWebPlayground={isWebPlayground}
+        onLaunchDemo={onLaunchDemo}
         onSelectClip={onSelectClip}
         onStartRecord={onStartRecord}
         onImportVideo={onImportVideo}
@@ -563,10 +584,12 @@ export function ClipWorkspace({
                   subtitleStyle={subtitleStyle}
                   busy={busy}
                   onSeek={(sec) => {
+                    useEditorStore.getState().setPlayheadMs(Math.round(sec * 1000));
                     if (videoRef.current) {
                       videoRef.current.currentTime = sec;
-                      useEditorStore.getState().setPlayheadMs(Math.round(sec * 1000));
                       void videoRef.current.play().catch(() => undefined);
+                    } else if (clip.file_path === WEB_DEMO_URL) {
+                      useEditorStore.getState().setIsPlaying(true);
                     }
                   }}
                   onSaveTranscript={(segments) => onSaveTranscript(clip.id, segments)}

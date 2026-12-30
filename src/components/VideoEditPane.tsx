@@ -21,6 +21,7 @@ import {
 import { useState } from "react";
 import { toast } from "sonner";
 import { formatTimestamp } from "../lib/format";
+import { isTauriRuntime } from "../lib/tauri";
 import { VIDEO_FILTER_PRESETS } from "../lib/videoFilters";
 import type {
   AspectRatioId,
@@ -81,6 +82,7 @@ export function VideoEditPane({
   const [minSilenceSec, setMinSilenceSec] = useState(0.8);
   const [detecting, setDetecting] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const inTauri = isTauriRuntime();
 
   const handleSilenceDetect = async () => {
     setDetecting(true);
@@ -149,11 +151,12 @@ export function VideoEditPane({
 
           <button
             type="button"
-            disabled={busy || detecting}
+            disabled={!inTauri || busy || detecting}
             onClick={() => void handleSilenceDetect()}
+            title={!inTauri ? "Requires ClipContext Desktop (FFmpeg)" : undefined}
             className="btn-accent min-h-[34px] px-3.5 text-xs"
           >
-            {detecting ? "Analyzing..." : "Detect & Trim"}
+            {detecting ? "Analyzing..." : inTauri ? "Detect & Trim" : "Desktop App Only"}
           </button>
         </div>
 

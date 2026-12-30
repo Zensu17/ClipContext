@@ -21,6 +21,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { formatDuration, formatTimestamp } from "../lib/format";
 import { resolvePlaybackSkip, sortKeepRanges } from "../lib/playback";
+import { WEB_DEMO_URL } from "../lib/webPlayground";
 import {
   getPresetMeta,
   resolveSegmentWords,
@@ -382,6 +383,67 @@ const CaptionOverlay = memo(function CaptionOverlay({
   );
 });
 
+const DemoStageCanvas = memo(function DemoStageCanvas({
+  style,
+}: {
+  style?: React.CSSProperties;
+}) {
+  return (
+    <div
+      className="relative flex h-full w-full flex-col justify-between overflow-hidden p-4 select-none"
+      style={{
+        background:
+          "radial-gradient(circle at 20% 15%, rgba(234, 88, 12, 0.22), transparent 46%), radial-gradient(circle at 85% 85%, rgba(56, 189, 248, 0.16), transparent 45%), #0c0e14",
+        ...style,
+      }}
+    >
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/45 px-3 py-1.5 backdrop-blur-sm">
+        <div className="flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
+          <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80" />
+          <span className="h-2.5 w-2.5 rounded-full bg-emerald-400/80" />
+          <span className="ml-2 font-mono text-[10px] text-white/65">
+            clipcontext-studio — interactive-demo.ts
+          </span>
+        </div>
+        <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9px] font-medium text-white/75">
+          WEB PLAYGROUND
+        </span>
+      </div>
+
+      <div className="my-auto grid grid-cols-1 gap-2.5 py-3 sm:grid-cols-12">
+        <div className="rounded-lg border border-white/10 bg-[#121622]/90 p-3 font-mono text-[10px] leading-relaxed text-slate-300 sm:col-span-8">
+          <p className="text-sky-300">
+            <span className="text-purple-300">const</span> clip ={" "}
+            <span className="text-amber-200">loadDemoStudio</span>();
+          </p>
+          <p className="text-slate-400">
+            // Try 18 animated subtitle presets, split (S), or draw blur boxes
+          </p>
+          <p className="mt-1">
+            <span className="text-purple-300">export</span>{" "}
+            <span className="text-emerald-300">formatAss</span>(clip,{" "}
+            <span className="text-amber-200">&quot;9:16&quot;</span>);
+          </p>
+          <p className="text-slate-400">
+            → API_KEY=<span className="rounded bg-white/15 px-1 text-white/60">sk-live-••••••</span>
+          </p>
+        </div>
+
+        <div className="hidden flex-col justify-center gap-1.5 rounded-lg border border-white/10 bg-black/40 p-2.5 text-[10px] text-white/75 sm:col-span-4 sm:flex">
+          <span className="font-semibold text-white">Live Controls</span>
+          <span className="text-emerald-300">• 18 caption styles</span>
+          <span className="text-sky-300">• Split &amp; skip cuts</span>
+          <span className="text-amber-300">• Privacy blur boxes</span>
+          <span className="text-purple-300">• .ass / .srt export</span>
+        </div>
+      </div>
+
+      <div className="h-4" aria-hidden="true" />
+    </div>
+  );
+});
+
 export function VideoStage({
   videoRef,
   videoUrl,
@@ -401,6 +463,7 @@ export function VideoStage({
   const { t } = useTranslation();
   const outerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const isVirtualDemo = videoUrl === WEB_DEMO_URL;
 
   // VideoStage root does NOT subscribe to playheadMs — zero 60fps re-renders on <video> & buttons!
   const isPlaying = useEditorStore((s) => s.isPlaying);
@@ -457,12 +520,53 @@ export function VideoStage({
     if (!isPlaying) return;
     let rafId = 0;
     let lastPushedMs = -1;
+    let lastNow = performance.now();
+    let virtualPosMs = useEditorStore.getState().playheadMs;
 
-    const tick = () => {
+    const tick = (now: number) => {
+      const state = useEditorStore.getState();
+
+      if (isVirtualDemo) {
+        const dt = Math.max(0, Math.min(100, now - lastNow));
+        lastNow = now;
+        const speed = Math.max(0.5, Math.min(4, edits.speed || 1));
+        virtualPosMs += dt * speed;
+
+        if (state.previewCuts && sortedRangesRef.current.length > 0) {
+          const decision = resolvePlaybackSkip(virtualPosMs, sortedRangesRef.current);
+          if (decision.action === "jump") {
+            virtualPosMs = decision.targetMs;
+            lastPushedMs = decision.targetMs;
+            setPlayheadMs(decision.targetMs);
+            rafId = window.requestAnimationFrame(tick);
+            return;
+          }
+          if (decision.action === "stop") {
+            lastPushedMs = decision.targetMs;
+            setPlayheadMs(decision.targetMs);
+            setIsPlaying(false);
+            return;
+          }
+        }
+
+        if (virtualPosMs >= durationMs) {
+          setPlayheadMs(durationMs);
+          setIsPlaying(false);
+          return;
+        }
+
+        const rounded = Math.round(virtualPosMs);
+        if (lastPushedMs < 0 || Math.abs(rounded - lastPushedMs) >= 60) {
+          lastPushedMs = rounded;
+          setPlayheadMs(rounded);
+        }
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+
       const el = videoRef.current;
       if (el) {
         const ms = Math.round(el.currentTime * 1000);
-        const state = useEditorStore.getState();
 
         if (state.previewCuts && sortedRangesRef.current.length > 0) {
           const decision = resolvePlaybackSkip(ms, sortedRangesRef.current);
@@ -493,7 +597,7 @@ export function VideoStage({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, setIsPlaying, setPlayheadMs, videoRef]);
+  }, [durationMs, edits.speed, isPlaying, isVirtualDemo, setIsPlaying, setPlayheadMs, videoRef]);
 
   const aspectClassStyle = useMemo<React.CSSProperties>(() => {
     switch (edits.aspect_ratio) {
@@ -509,8 +613,17 @@ export function VideoStage({
   }, [edits.aspect_ratio]);
 
   const togglePlay = () => {
+    if (drawingBlur) return;
+    if (isVirtualDemo) {
+      const state = useEditorStore.getState();
+      if (!state.isPlaying && state.playheadMs >= durationMs - 80) {
+        setPlayheadMs(0);
+      }
+      setIsPlaying(!state.isPlaying);
+      return;
+    }
     const el = videoRef.current;
-    if (!el || drawingBlur) return;
+    if (!el) return;
     if (el.paused) {
       void el.play().catch(() => undefined);
     } else {
@@ -519,6 +632,11 @@ export function VideoStage({
   };
 
   const seekByMs = (deltaMs: number) => {
+    if (isVirtualDemo) {
+      const cur = useEditorStore.getState().playheadMs;
+      setPlayheadMs(Math.max(0, Math.min(durationMs, Math.round(cur + deltaMs))));
+      return;
+    }
     const el = videoRef.current;
     if (!el) return;
     const nextMs = Math.max(0, Math.min(durationMs, Math.round(el.currentTime * 1000) + deltaMs));
@@ -527,6 +645,10 @@ export function VideoStage({
   };
 
   const handleCaptureFrame = () => {
+    if (isVirtualDemo) {
+      toast.info("Frame snapshot works on imported local videos (.mp4/.webm).");
+      return;
+    }
     const el = videoRef.current;
     if (!el || el.videoWidth === 0 || el.videoHeight === 0) {
       toast.info("Video frame is not ready yet.");
@@ -692,7 +814,14 @@ export function VideoStage({
             borderColor: drawingBlur ? "var(--accent)" : "rgba(255,255,255,0.08)",
           }}
         >
-          {videoUrl ? (
+          {isVirtualDemo ? (
+            <DemoStageCanvas
+              style={{
+                filter: cssFilter !== "none" ? cssFilter : undefined,
+                transform: cssTransform !== "none" ? cssTransform : undefined,
+              }}
+            />
+          ) : videoUrl ? (
             <video
               ref={videoRef}
               src={videoUrl}
