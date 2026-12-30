@@ -4,14 +4,17 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
+  Frame,
   GripHorizontal,
   Maximize2,
   Pause,
   Play,
+  Repeat,
   RotateCcw,
   RotateCw,
   Scissors,
   ShieldAlert,
+  SplitSquareHorizontal,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -507,13 +510,45 @@ export function VideoStage({
   const [volume, setVolume] = useState(1);
   const [stageHeight, setStageHeight] = useState(360);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [looping, setLooping] = useState(false);
+  const [showSafeZone, setShowSafeZone] = useState(false);
+  const [compareOriginal, setCompareOriginal] = useState(false);
+  const loopingRef = useRef(false);
+
+  useEffect(() => {
+    loopingRef.current = looping;
+  }, [looping]);
 
   useEffect(() => {
     const onFsChange = () => {
       setIsFullscreen(document.fullscreenElement === outerRef.current);
     };
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        const el = outerRef.current;
+        if (!el) return;
+        if (document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => undefined);
+        } else {
+          void el.requestFullscreen().catch(() => undefined);
+        }
+      }
+    };
     document.addEventListener("fullscreenchange", onFsChange);
-    return () => document.removeEventListener("fullscreenchange", onFsChange);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFsChange);
+      window.removeEventListener("keydown", onKey);
+    };
   }, []);
 
   const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
@@ -566,6 +601,10 @@ export function VideoStage({
       const state = useEditorStore.getState();
 
       if (isVirtualDemo) {
+        if (lastPushedMs >= 0 && Math.abs(state.playheadMs - lastPushedMs) > 120) {
+          virtualPosMs = state.playheadMs;
+          lastPushedMs = state.playheadMs;
+        }
         const dt = Math.max(0, Math.min(100, now - lastNow));
         lastNow = now;
         const speed = Math.max(0.5, Math.min(4, edits.speed || 1));
@@ -581,6 +620,14 @@ export function VideoStage({
             return;
           }
           if (decision.action === "stop") {
+            if (loopingRef.current) {
+              const restartMs = sortedRangesRef.current[0]?.start_ms ?? 0;
+              virtualPosMs = restartMs;
+              lastPushedMs = restartMs;
+              setPlayheadMs(restartMs);
+              rafId = window.requestAnimationFrame(tick);
+              return;
+            }
             lastPushedMs = decision.targetMs;
             setPlayheadMs(decision.targetMs);
             setIsPlaying(false);
@@ -589,6 +636,14 @@ export function VideoStage({
         }
 
         if (virtualPosMs >= durationMs) {
+          if (loopingRef.current) {
+            const restartMs = sortedRangesRef.current[0]?.start_ms ?? 0;
+            virtualPosMs = restartMs;
+            lastPushedMs = restartMs;
+            setPlayheadMs(restartMs);
+            rafId = window.requestAnimationFrame(tick);
+            return;
+          }
           setPlayheadMs(durationMs);
           setIsPlaying(false);
           return;
@@ -617,6 +672,14 @@ export function VideoStage({
             return;
           }
           if (decision.action === "stop") {
+            if (loopingRef.current) {
+              const restartMs = sortedRangesRef.current[0]?.start_ms ?? 0;
+              el.currentTime = restartMs / 1000;
+              lastPushedMs = restartMs;
+              setPlayheadMs(restartMs);
+              rafId = window.requestAnimationFrame(tick);
+              return;
+            }
             el.pause();
             el.currentTime = decision.targetMs / 1000;
             lastPushedMs = decision.targetMs;
@@ -694,17 +757,18 @@ export function VideoStage({
       return;
     }
     try {
+      const deg = ((edits.rotate_deg ?? 0) % 360 + 360) % 360;
+      const swap = deg === 90 || deg === 270;
       const canvas = document.createElement("canvas");
-      canvas.width = el.videoWidth;
-      canvas.height = el.videoHeight;
+      canvas.width = swap ? el.videoHeight : el.videoWidth;
+      canvas.height = swap ? el.videoWidth : el.videoHeight;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       ctx.filter = buildCssVideoFilter(edits);
-      if (edits.flip_h) {
-        ctx.translate(canvas.width, 0);
-        ctx.scale(-1, 1);
-      }
-      ctx.drawImage(el, 0, 0, canvas.width, canvas.height);
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      if (deg !== 0) ctx.rotate((deg * Math.PI) / 180);
+      if (edits.flip_h) ctx.scale(-1, 1);
+      ctx.drawImage(el, -el.videoWidth / 2, -el.videoHeight / 2, el.videoWidth, el.videoHeight);
       const url = canvas.toDataURL("image/png");
       const a = document.createElement("a");
       a.href = url;
@@ -799,17 +863,26 @@ export function VideoStage({
           : "top-2.5 right-2.5";
 
   const backdropMeta = getBackdropPreset(edits.backdrop_preset);
-  const hasBackdrop = backdropMeta.id !== "none";
+  const hasBackdrop = !compareOriginal && backdropMeta.id !== "none";
   const backdropPadPct = Math.max(0, Math.min(20, edits.backdrop_padding ?? 8));
   const backdropRadiusPx = Math.max(0, Math.min(32, edits.backdrop_radius ?? 16));
+  const hasVisualEdits =
+    backdropMeta.id !== "none" ||
+    cssFilter !== "none" ||
+    cssTransform !== "none" ||
+    edits.blur_regions.length > 0 ||
+    (edits.zoom_keyframes ?? []).length > 0 ||
+    wmText.length > 0;
 
-  const mediaElement = isVirtualDemo ? (
-    <DemoStageCanvas
-      style={{
+  const mediaStyle = compareOriginal
+    ? undefined
+    : {
         filter: cssFilter !== "none" ? cssFilter : undefined,
         transform: cssTransform !== "none" ? cssTransform : undefined,
-      }}
-    />
+      };
+
+  const mediaElement = isVirtualDemo ? (
+    <DemoStageCanvas style={mediaStyle} />
   ) : videoUrl ? (
     <video
       ref={videoRef}
@@ -818,10 +891,7 @@ export function VideoStage({
       tabIndex={-1}
       preload="metadata"
       className={`h-full w-full ${videoFitClass}`}
-      style={{
-        filter: cssFilter !== "none" ? cssFilter : undefined,
-        transform: cssTransform !== "none" ? cssTransform : undefined,
-      }}
+      style={mediaStyle}
       width={1280}
       height={720}
       onPlay={() => setIsPlaying(true)}
@@ -830,6 +900,13 @@ export function VideoStage({
         setPlayheadMs(Math.round(e.currentTarget.currentTime * 1000));
       }}
       onEnded={(e) => {
+        if (loopingRef.current) {
+          const restartMs = sortedRangesRef.current[0]?.start_ms ?? 0;
+          e.currentTarget.currentTime = restartMs / 1000;
+          setPlayheadMs(restartMs);
+          void e.currentTarget.play().catch(() => undefined);
+          return;
+        }
         setIsPlaying(false);
         setPlayheadMs(Math.round(e.currentTarget.currentTime * 1000));
       }}
@@ -878,19 +955,49 @@ export function VideoStage({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setPreviewEnabled((v) => !v)}
-          aria-pressed={previewEnabled}
-          className="control-surface flex min-h-[26px] items-center gap-1 px-2 text-[11px] font-medium"
-        >
-          {previewEnabled ? (
-            <Eye className="h-3 w-3" aria-hidden="true" />
-          ) : (
-            <EyeOff className="h-3 w-3" aria-hidden="true" />
+        <div className="flex flex-wrap items-center gap-1.5">
+          {hasVisualEdits && (
+            <button
+              type="button"
+              onClick={() => setCompareOriginal((v) => !v)}
+              aria-pressed={compareOriginal}
+              title="Toggle between raw original and edited preview"
+              className={`flex min-h-[26px] items-center gap-1 px-2 text-[11px] font-medium ${
+                compareOriginal ? "btn-accent" : "control-surface"
+              }`}
+            >
+              <SplitSquareHorizontal className="h-3 w-3" aria-hidden="true" />
+              {compareOriginal ? "Original" : "Compare"}
+            </button>
           )}
-          {previewEnabled ? t("stage.captionsOn") : t("stage.captionsOff")}
-        </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSafeZone((v) => !v)}
+            aria-pressed={showSafeZone}
+            title="Show social media safe-zone guide (TikTok/Reels/Shorts)"
+            className={`flex min-h-[26px] items-center gap-1 px-2 text-[11px] font-medium ${
+              showSafeZone ? "btn-accent" : "control-surface"
+            }`}
+          >
+            <Frame className="h-3 w-3" aria-hidden="true" />
+            Safe Zone
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPreviewEnabled((v) => !v)}
+            aria-pressed={previewEnabled}
+            className="control-surface flex min-h-[26px] items-center gap-1 px-2 text-[11px] font-medium"
+          >
+            {previewEnabled ? (
+              <Eye className="h-3 w-3" aria-hidden="true" />
+            ) : (
+              <EyeOff className="h-3 w-3" aria-hidden="true" />
+            )}
+            {previewEnabled ? t("stage.captionsOn") : t("stage.captionsOff")}
+          </button>
+        </div>
       </div>
 
       <div
@@ -904,6 +1011,9 @@ export function VideoStage({
         <div
           ref={stageRef}
           onClick={togglePlay}
+          onDoubleClick={() => {
+            if (!drawingBlur) handleToggleFullscreen();
+          }}
           className="relative flex cursor-pointer items-center justify-center overflow-hidden rounded-[8px] border"
           style={{
             ...aspectClassStyle,
@@ -925,13 +1035,38 @@ export function VideoStage({
                 {mediaElement}
               </ZoomableMediaFrame>
             </div>
+          ) : compareOriginal ? (
+            mediaElement
           ) : (
             <ZoomableMediaFrame zoomKeyframes={edits.zoom_keyframes ?? []}>
               {mediaElement}
             </ZoomableMediaFrame>
           )}
 
-          {wmText && (
+          {compareOriginal && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-2.5 left-2.5 z-[9] rounded bg-black/75 px-2 py-0.5 font-mono text-[10px] font-semibold tracking-wide text-amber-300"
+            >
+              ORIGINAL
+            </span>
+          )}
+
+          {showSafeZone && (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-[8]">
+              {edits.aspect_ratio === "9:16" ? (
+                <>
+                  <div className="absolute inset-x-0 top-0 h-[12%] border-b border-dashed border-cyan-400/70 bg-cyan-500/10" />
+                  <div className="absolute inset-x-0 bottom-0 h-[22%] border-t border-dashed border-cyan-400/70 bg-cyan-500/10" />
+                  <div className="absolute top-[30%] right-0 bottom-[22%] w-[16%] border-l border-dashed border-cyan-400/70 bg-cyan-500/10" />
+                </>
+              ) : (
+                <div className="absolute inset-[10%] rounded border border-dashed border-cyan-400/70" />
+              )}
+            </div>
+          )}
+
+          {!compareOriginal && wmText && (
             <div
               aria-hidden="true"
               className={`pointer-events-none absolute z-[6] rounded bg-black/50 px-2 py-0.5 text-[11px] font-medium text-white/90 ${wmPosClass}`}
@@ -951,7 +1086,7 @@ export function VideoStage({
             </div>
           )}
 
-          {edits.blur_regions.length > 0 && (
+          {!compareOriginal && edits.blur_regions.length > 0 && (
             <ActiveBlurOverlays
               blurRegions={edits.blur_regions}
               reducedEffects={reducedEffects}
@@ -1136,9 +1271,22 @@ export function VideoStage({
 
           <button
             type="button"
+            onClick={() => setLooping((v) => !v)}
+            aria-pressed={looping}
+            aria-label="Loop playback"
+            title="Loop playback"
+            className={`flex h-7 w-7 shrink-0 items-center justify-center ${
+              looping ? "btn-accent" : "control-surface"
+            }`}
+          >
+            <Repeat className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
             onClick={handleToggleFullscreen}
             aria-label="Fullscreen"
-            title="Fullscreen"
+            title="Fullscreen (F or double-click)"
             className="control-surface flex h-7 w-7 shrink-0 items-center justify-center"
           >
             <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />

@@ -1,5 +1,7 @@
 import {
   Bookmark,
+  ChevronLeft,
+  ChevronRight,
   Redo2,
   RotateCcw,
   Scissors,
@@ -12,7 +14,13 @@ import { memo, useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { formatDuration, formatTimestamp } from "../lib/format";
 import { useEditorStore } from "../store/useEditorStore";
-import type { BlurRegion, KeepRange, TimelineMarker, TranscriptSegment } from "../types/clip";
+import type {
+  BlurRegion,
+  KeepRange,
+  TimelineMarker,
+  TranscriptSegment,
+  ZoomKeyframe,
+} from "../types/clip";
 
 interface InteractiveTimelineProps {
   durationMs: number;
@@ -21,10 +29,13 @@ interface InteractiveTimelineProps {
   segments: TranscriptSegment[];
   blurRegions: BlurRegion[];
   markers: TimelineMarker[];
+  zoomKeyframes?: ZoomKeyframe[];
   canUndo: boolean;
   canRedo: boolean;
   onSeekMs: (ms: number) => void;
   onSplitAtPlayhead: () => void;
+  onTrimStartAtPlayhead?: () => void;
+  onTrimEndAtPlayhead?: () => void;
   onAddMarker: () => void;
   onRemoveRange: (index: number) => void;
   onResetCuts: () => void;
@@ -166,6 +177,72 @@ const BlurTrack = memo(function BlurTrack({
   );
 });
 
+const TimeRuler = memo(function TimeRuler({
+  safeDur,
+  zoom,
+}: {
+  safeDur: number;
+  zoom: number;
+}) {
+  const ticksCount = Math.min(18, Math.max(4, Math.round(6 * zoom)));
+  const ticks: number[] = [];
+  for (let i = 0; i <= ticksCount; i += 1) {
+    ticks.push((i / ticksCount) * safeDur);
+  }
+  return (
+    <div
+      aria-hidden="true"
+      className="relative h-4 w-full border-b"
+      style={{ borderColor: "var(--border-subtle)" }}
+    >
+      {ticks.map((ms, i) => {
+        const pct = (i / ticksCount) * 100;
+        const alignClass =
+          i === 0 ? "translate-x-0" : i === ticksCount ? "-translate-x-full" : "-translate-x-1/2";
+        return (
+          <div
+            key={i}
+            className={`font-mono-readout absolute top-0 flex flex-col text-[9px] leading-none ${alignClass}`}
+            style={{ left: `${pct}%`, color: "var(--text-secondary)" }}
+          >
+            <span className="px-0.5 pt-0.5 whitespace-nowrap">{formatDuration(ms)}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
+const ZoomTrack = memo(function ZoomTrack({
+  zoomKeyframes,
+  safeDur,
+}: {
+  zoomKeyframes: ZoomKeyframe[];
+  safeDur: number;
+}) {
+  if (zoomKeyframes.length === 0) return null;
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-[26px] h-1.5">
+      {zoomKeyframes.map((z) => {
+        const left = (z.start_ms / safeDur) * 100;
+        const width = Math.max(0.5, ((z.end_ms - z.start_ms) / safeDur) * 100);
+        return (
+          <div
+            key={z.id}
+            className="absolute inset-y-0 rounded-sm"
+            style={{
+              left: `${left}%`,
+              width: `${width}%`,
+              backgroundColor: "#22d3ee",
+              opacity: 0.85,
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+});
+
 const MarkersTrack = memo(function MarkersTrack({
   markers,
   safeDur,
@@ -234,10 +311,13 @@ export function InteractiveTimeline({
   segments,
   blurRegions,
   markers,
+  zoomKeyframes = [],
   canUndo,
   canRedo,
   onSeekMs,
   onSplitAtPlayhead,
+  onTrimStartAtPlayhead,
+  onTrimEndAtPlayhead,
   onAddMarker,
   onRemoveRange,
   onResetCuts,
@@ -315,6 +395,28 @@ export function InteractiveTimeline({
             {t("timeline.split")}
           </button>
 
+          {onTrimStartAtPlayhead && (
+            <button
+              type="button"
+              onClick={onTrimStartAtPlayhead}
+              title="Trim everything before playhead (I)"
+              className="control-surface flex min-h-[30px] items-center px-2 text-[11px] font-medium"
+            >
+              Trim Start (I)
+            </button>
+          )}
+
+          {onTrimEndAtPlayhead && (
+            <button
+              type="button"
+              onClick={onTrimEndAtPlayhead}
+              title="Trim everything after playhead (O)"
+              className="control-surface flex min-h-[30px] items-center px-2 text-[11px] font-medium"
+            >
+              Trim End (O)
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onAddMarker}
@@ -324,6 +426,37 @@ export function InteractiveTimeline({
             <Bookmark className="h-3 w-3 text-purple-400" aria-hidden="true" />
             Mark (M)
           </button>
+
+          {markers.length > 0 && (
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                aria-label="Previous marker"
+                title="Previous marker"
+                onClick={() => {
+                  const cur = useEditorStore.getState().playheadMs;
+                  const prev = [...markers].reverse().find((m) => m.time_ms < cur - 100);
+                  if (prev) onSeekMs(prev.time_ms);
+                }}
+                className="control-surface flex h-[30px] w-[26px] items-center justify-center"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next marker"
+                title="Next marker"
+                onClick={() => {
+                  const cur = useEditorStore.getState().playheadMs;
+                  const next = markers.find((m) => m.time_ms > cur + 100);
+                  if (next) onSeekMs(next.time_ms);
+                }}
+                className="control-surface flex h-[30px] w-[26px] items-center justify-center"
+              >
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
@@ -375,8 +508,8 @@ export function InteractiveTimeline({
             </span>
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.min(4, z + 0.5))}
-              disabled={zoom >= 4}
+              onClick={() => setZoom((z) => Math.min(6, z + 0.5))}
+              disabled={zoom >= 6}
               aria-label="Zoom in timeline"
               className="control-surface flex h-[30px] w-[30px] items-center justify-center"
             >
@@ -386,63 +519,78 @@ export function InteractiveTimeline({
         </div>
       </div>
 
-      <div className="overflow-x-auto pb-1">
+      <div
+        className="overflow-x-auto pb-1"
+        onWheel={(e) => {
+          if (!e.ctrlKey && !e.metaKey) return;
+          e.preventDefault();
+          const delta = e.deltaY < 0 ? 0.5 : -0.5;
+          setZoom((z) => Math.max(1, Math.min(6, z + delta)));
+        }}
+      >
         <div
-          ref={trackRef}
-          onPointerDown={(e) => {
-            if ((e.target as HTMLElement).closest("button")) return;
-            e.currentTarget.setPointerCapture(e.pointerId);
-            scrubbingRef.current = true;
-            updateHoverIndicator(null);
-            seekFromClientX(e.clientX);
-          }}
-          onPointerMove={(e) => {
-            if (scrubbingRef.current) {
-              seekFromClientX(e.clientX);
-            } else {
-              updateHoverIndicator(e.clientX);
-            }
-          }}
-          onPointerLeave={() => updateHoverIndicator(null)}
-          onPointerUp={() => {
-            scrubbingRef.current = false;
-          }}
-          onPointerCancel={() => {
-            scrubbingRef.current = false;
-          }}
-          className="relative h-[86px] cursor-pointer select-none overflow-hidden rounded-[8px] border"
           style={{
             width: `${zoom * 100}%`,
             minWidth: "100%",
-            backgroundColor: "var(--bg-canvas)",
-            borderColor: "var(--border-subtle)",
           }}
         >
-          <KeepRangesTrack
-            keepRanges={keepRanges}
-            safeDur={safeDur}
-            removeTooltip={t("timeline.removeTooltip")}
-            onRemoveRange={onRemoveRange}
-          />
-          <WaveformSvg waveform={waveform} />
-          <CaptionsTrack segments={segments} safeDur={safeDur} />
-          <BlurTrack blurRegions={blurRegions} safeDur={safeDur} />
-          <MarkersTrack markers={markers} safeDur={safeDur} onSeekMs={onSeekMs} />
-
-          {/* Zero-rerender DOM hover indicator */}
+          <TimeRuler safeDur={safeDur} zoom={zoom} />
           <div
-            ref={hoverRef}
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 z-10 w-px bg-white/40"
-            style={{ left: "0%", opacity: 0 }}
+            ref={trackRef}
+            onPointerDown={(e) => {
+              if ((e.target as HTMLElement).closest("button")) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              scrubbingRef.current = true;
+              updateHoverIndicator(null);
+              seekFromClientX(e.clientX);
+            }}
+            onPointerMove={(e) => {
+              if (scrubbingRef.current) {
+                seekFromClientX(e.clientX);
+              } else {
+                updateHoverIndicator(e.clientX);
+              }
+            }}
+            onPointerLeave={() => updateHoverIndicator(null)}
+            onPointerUp={() => {
+              scrubbingRef.current = false;
+            }}
+            onPointerCancel={() => {
+              scrubbingRef.current = false;
+            }}
+            className="relative h-[86px] cursor-pointer select-none overflow-hidden rounded-b-[8px] border border-t-0"
+            style={{
+              backgroundColor: "var(--bg-canvas)",
+              borderColor: "var(--border-subtle)",
+            }}
           >
-            <span
-              ref={hoverLabelRef}
-              className="font-mono-readout absolute top-0.5 left-1 rounded bg-black/80 px-1 py-0.5 text-[9px] whitespace-nowrap text-white"
+            <KeepRangesTrack
+              keepRanges={keepRanges}
+              safeDur={safeDur}
+              removeTooltip={t("timeline.removeTooltip")}
+              onRemoveRange={onRemoveRange}
             />
-          </div>
+            <WaveformSvg waveform={waveform} />
+            <ZoomTrack zoomKeyframes={zoomKeyframes} safeDur={safeDur} />
+            <CaptionsTrack segments={segments} safeDur={safeDur} />
+            <BlurTrack blurRegions={blurRegions} safeDur={safeDur} />
+            <MarkersTrack markers={markers} safeDur={safeDur} onSeekMs={onSeekMs} />
 
-          <PlayheadLine safeDur={safeDur} />
+            {/* Zero-rerender DOM hover indicator */}
+            <div
+              ref={hoverRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 z-10 w-px bg-white/40"
+              style={{ left: "0%", opacity: 0 }}
+            >
+              <span
+                ref={hoverLabelRef}
+                className="font-mono-readout absolute top-0.5 left-1 rounded bg-black/80 px-1 py-0.5 text-[9px] whitespace-nowrap text-white"
+              />
+            </div>
+
+            <PlayheadLine safeDur={safeDur} />
+          </div>
         </div>
       </div>
 
@@ -478,6 +626,13 @@ export function InteractiveTimeline({
             style={{ backgroundColor: "#fbbf24" }}
           />
           {t("timeline.legendBlur")}
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            className="inline-block h-2.5 w-2.5 rounded-sm"
+            style={{ backgroundColor: "#22d3ee" }}
+          />
+          Auto-Zoom
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block h-2 w-2 rotate-45 rounded-[1px] bg-purple-500" />

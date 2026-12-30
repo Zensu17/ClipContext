@@ -159,6 +159,8 @@ export function ClipWorkspace({
     removeMarker,
     addZoomKeyframe,
     removeZoomKeyframe,
+    trimStartAt,
+    trimEndAt,
   } = useEditorStore();
 
   useEffect(() => {
@@ -269,11 +271,29 @@ export function ClipWorkspace({
         const cur = useEditorStore.getState().playheadMs;
         addMarker(cur);
         toast.success("Bookmark marker added.");
+        return;
+      }
+
+      if (!mod && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        const cur = useEditorStore.getState().playheadMs;
+        if (trimStartAt(cur, clip.duration_ms)) {
+          toast.success("Trimmed start before playhead.");
+        }
+        return;
+      }
+
+      if (!mod && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        const cur = useEditorStore.getState().playheadMs;
+        if (trimEndAt(cur, clip.duration_ms)) {
+          toast.success("Trimmed end after playhead.");
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [addMarker, clip, redo, splitAt, undo]);
+  }, [addMarker, clip, redo, splitAt, trimEndAt, trimStartAt, undo]);
 
   if (loading) {
     return (
@@ -395,14 +415,16 @@ export function ClipWorkspace({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => void onOpenPath(clip.file_path)}
-              className="control-surface flex min-h-[32px] items-center gap-1.5 px-2.5 text-xs font-medium"
-            >
-              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              Video
-            </button>
+            {isTauriRuntime() && (
+              <button
+                type="button"
+                onClick={() => void onOpenPath(clip.file_path)}
+                className="control-surface flex min-h-[32px] items-center gap-1.5 px-2.5 text-xs font-medium"
+              >
+                <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                Video
+              </button>
+            )}
 
             <button
               type="button"
@@ -506,6 +528,7 @@ export function ClipWorkspace({
             segments={clip.transcript_segments}
             blurRegions={edits.blur_regions}
             markers={edits.markers ?? []}
+            zoomKeyframes={edits.zoom_keyframes ?? []}
             canUndo={past.length > 0}
             canRedo={future.length > 0}
             onSeekMs={seekToMs}
@@ -515,6 +538,22 @@ export function ClipWorkspace({
                 toast.success("Clip split at playhead.");
               } else {
                 toast.info("Move playhead away from an edge to split.");
+              }
+            }}
+            onTrimStartAtPlayhead={() => {
+              const cur = useEditorStore.getState().playheadMs;
+              if (trimStartAt(cur, clip.duration_ms)) {
+                toast.success("Trimmed start before playhead.");
+              } else {
+                toast.info("Cannot trim start from this position.");
+              }
+            }}
+            onTrimEndAtPlayhead={() => {
+              const cur = useEditorStore.getState().playheadMs;
+              if (trimEndAt(cur, clip.duration_ms)) {
+                toast.success("Trimmed end after playhead.");
+              } else {
+                toast.info("Cannot trim end from this position.");
               }
             }}
             onAddMarker={() => {

@@ -242,3 +242,42 @@ export function fixSubtitleIssues(
 
   return split;
 }
+
+export function shiftSegmentsTime(
+  segments: TranscriptSegment[],
+  offsetMs: number,
+): TranscriptSegment[] {
+  const delta = Math.round(offsetMs);
+  return segments.map((seg) => {
+    const start_ms = Math.max(0, Math.round(seg.start_ms + delta));
+    const end_ms = Math.max(start_ms + 200, Math.round(seg.end_ms + delta));
+    const words = seg.words?.map((w) => {
+      const ws = Math.max(0, Math.round(w.start_ms + delta));
+      const we = Math.max(ws + 40, Math.round(w.end_ms + delta));
+      return { ...w, start_ms: ws, end_ms: we };
+    });
+    return {
+      ...seg,
+      start_ms,
+      end_ms,
+      ...(words ? { words } : {}),
+    };
+  });
+}
+
+export function mergeAdjacentSegments(
+  segments: TranscriptSegment[],
+  index: number,
+): TranscriptSegment[] {
+  if (index < 0 || index >= segments.length - 1) return segments;
+  const a = segments[index];
+  const b = segments[index + 1];
+  const mergedText = [a.text.trim(), b.text.trim()].filter(Boolean).join(" ");
+  const merged: TranscriptSegment = {
+    start_ms: a.start_ms,
+    end_ms: Math.max(a.end_ms, b.end_ms, a.start_ms + 200),
+    text: mergedText,
+    ...(a.words && b.words ? { words: [...a.words, ...b.words] } : {}),
+  };
+  return [...segments.slice(0, index), merged, ...segments.slice(index + 2)];
+}

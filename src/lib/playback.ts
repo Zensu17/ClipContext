@@ -121,3 +121,59 @@ export function restoreTimeRange(
 
   return merged;
 }
+
+/**
+ * Trim everything before `cutMs` from `keepRanges` (keeping fragments >= 150ms).
+ * Refuses to erase the entire clip.
+ */
+export function trimBeforeMs(
+  keepRanges: KeepRange[],
+  cutMs: number,
+  durationMs: number,
+): KeepRange[] {
+  const base =
+    keepRanges.length > 0
+      ? sortKeepRanges(keepRanges)
+      : durationMs > 0
+        ? [{ start_ms: 0, end_ms: Math.round(durationMs) }]
+        : [];
+  const c = Math.max(0, Math.round(cutMs));
+  const next: KeepRange[] = [];
+  for (let i = 0; i < base.length; i += 1) {
+    const r = base[i];
+    if (r.end_ms <= c) continue;
+    const start = Math.max(r.start_ms, c);
+    if (r.end_ms - start >= 150) {
+      next.push({ start_ms: start, end_ms: r.end_ms });
+    }
+  }
+  return next.length > 0 ? next : base;
+}
+
+/**
+ * Trim everything after `cutMs` from `keepRanges` (keeping fragments >= 150ms).
+ * Refuses to erase the entire clip.
+ */
+export function trimAfterMs(
+  keepRanges: KeepRange[],
+  cutMs: number,
+  durationMs: number,
+): KeepRange[] {
+  const base =
+    keepRanges.length > 0
+      ? sortKeepRanges(keepRanges)
+      : durationMs > 0
+        ? [{ start_ms: 0, end_ms: Math.round(durationMs) }]
+        : [];
+  const c = Math.max(0, Math.round(cutMs));
+  const next: KeepRange[] = [];
+  for (let i = 0; i < base.length; i += 1) {
+    const r = base[i];
+    if (r.start_ms >= c) continue;
+    const end = Math.min(r.end_ms, c);
+    if (end - r.start_ms >= 150) {
+      next.push({ start_ms: r.start_ms, end_ms: end });
+    }
+  }
+  return next.length > 0 ? next : base;
+}

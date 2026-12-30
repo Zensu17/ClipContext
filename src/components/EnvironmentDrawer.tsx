@@ -253,7 +253,127 @@ export function EnvironmentDrawer({
 
             {/* Scrollable Body */}
             <div className="flex-1 overflow-y-auto px-5 py-4 text-sm">
-              {!inTauri && (
+              {!inTauri && tab === "general" && (
+                <div className="space-y-4">
+                  <p
+                    className="rounded-[7px] border px-3 py-2 text-xs"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-canvas)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    {isId
+                      ? "Mode Web Playground: Bahasa Aplikasi & AI Subtitle Assistant aktif langsung di browser. Profil hardware, FFmpeg, dan model Whisper lokal aktif di Desktop App."
+                      : "Web Playground mode: App Language & AI Subtitle Assistant work right in the browser. Hardware profile, FFmpeg, and local Whisper models run in the Desktop App."}
+                  </p>
+
+                  <div>
+                    <label htmlFor="web-app-language-select" className="mb-1 block text-xs font-semibold">
+                      {isId ? "Bahasa Aplikasi" : "Application Language"}
+                    </label>
+                    <select
+                      id="web-app-language-select"
+                      value={isId ? "id" : "en"}
+                      onChange={(e) => setAppLanguage(e.target.value === "id" ? "id" : "en")}
+                      className="field-input min-h-[38px] w-full px-3 text-xs"
+                    >
+                      <option value="en">English (Default)</option>
+                      <option value="id">Bahasa Indonesia</option>
+                    </select>
+                  </div>
+
+                  <div
+                    className="space-y-2.5 rounded-[8px] border p-3"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-canvas)",
+                    }}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                      <Sparkles className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
+                      {isId
+                        ? "AI Subtitle Assistant (Opsional · BYOK)"
+                        : "AI Subtitle Assistant (Optional · BYOK)"}
+                    </div>
+                    <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                      {isId
+                        ? "Key hanya tersimpan di browser perangkat Anda (localStorage)."
+                        : "Your key stays in this browser only (localStorage)."}
+                    </p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <select
+                        aria-label="AI Provider"
+                        value={aiSettings.provider}
+                        onChange={(e) => {
+                          const next = e.target.value as AiProviderId;
+                          const defaults = defaultAiSettings(next);
+                          setAiSettings((prev) => ({
+                            ...defaults,
+                            apiKey: prev.provider === next ? prev.apiKey : "",
+                          }));
+                        }}
+                        className="field-input min-h-[34px] w-full px-2.5 text-xs"
+                      >
+                        {(Object.keys(AI_PROVIDER_DEFAULTS) as AiProviderId[]).map((pid) => (
+                          <option key={pid} value={pid}>
+                            {AI_PROVIDER_DEFAULTS[pid].label}
+                          </option>
+                        ))}
+                      </select>
+
+                      <input
+                        type="text"
+                        aria-label="AI Model"
+                        value={aiSettings.model}
+                        onChange={(e) =>
+                          setAiSettings((prev) => ({ ...prev, model: e.target.value }))
+                        }
+                        placeholder="Model ID"
+                        className="field-input font-mono-readout min-h-[34px] w-full px-2.5 text-xs"
+                      />
+                    </div>
+
+                    {AI_PROVIDER_DEFAULTS[aiSettings.provider].requiresKey && (
+                      <input
+                        type="password"
+                        aria-label="AI API Key"
+                        value={aiSettings.apiKey}
+                        onChange={(e) =>
+                          setAiSettings((prev) => ({ ...prev, apiKey: e.target.value }))
+                        }
+                        placeholder={
+                          aiSettings.provider === "groq"
+                            ? "gsk_..."
+                            : aiSettings.provider === "openai"
+                              ? "sk-..."
+                              : "AIza..."
+                        }
+                        className="field-input font-mono-readout min-h-[34px] w-full px-2.5 text-xs"
+                      />
+                    )}
+
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          saveAiSettings(aiSettings);
+                          toast.success(
+                            isId
+                              ? "Pengaturan AI Assistant disimpan lokal."
+                              : "AI Assistant settings saved locally.",
+                          );
+                        }}
+                        className="control-surface min-h-[30px] px-3 text-[11px] font-medium"
+                      >
+                        {isId ? "Simpan AI Key" : "Save AI Key"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {!inTauri && tab === "system" && (
                 <p style={{ color: "var(--text-secondary)" }}>
                   {t("settings.backendDesktopOnly")}{" "}
                   <span className="font-mono-readout">npm run tauri dev</span>.

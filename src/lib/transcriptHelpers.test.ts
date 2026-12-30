@@ -4,7 +4,9 @@ import {
   buildChaptersText,
   extractAutoGlossary,
   fixSubtitleIssues,
+  mergeAdjacentSegments,
   removeFillersFromSegments,
+  shiftSegmentsTime,
   STT_LANGUAGES,
   stripFillerWords,
 } from "./transcriptHelpers";
@@ -78,5 +80,24 @@ describe("transcriptHelpers", () => {
     for (let i = 0; i < fixed.length - 1; i += 1) {
       expect(fixed[i].end_ms).toBeLessThanOrEqual(fixed[i + 1].start_ms);
     }
+  });
+
+  it("shifts all segment timestamps with safe zero floor and merges adjacent rows", () => {
+    const segs = [
+      { start_ms: 300, end_ms: 1500, text: "First" },
+      { start_ms: 1600, end_ms: 3000, text: "Second" },
+    ];
+    const shiftedBack = shiftSegmentsTime(segs, -500);
+    expect(shiftedBack[0].start_ms).toBe(0);
+    expect(shiftedBack[0].end_ms).toBe(1000);
+    expect(shiftedBack[1].start_ms).toBe(1100);
+
+    const shiftedFwd = shiftSegmentsTime(segs, 500);
+    expect(shiftedFwd[0].start_ms).toBe(800);
+    expect(shiftedFwd[1].end_ms).toBe(3500);
+
+    const merged = mergeAdjacentSegments(segs, 0);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toEqual({ start_ms: 300, end_ms: 3000, text: "First Second" });
   });
 });

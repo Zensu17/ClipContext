@@ -1,5 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import {
+  ArrowDownToLine,
   BookmarkPlus,
   ChevronDown,
   ChevronLeft,
@@ -41,12 +42,15 @@ import {
   extractAutoGlossary,
   fixSubtitleIssues,
   GLOSSARY_PRESETS,
+  mergeAdjacentSegments,
   removeFillersFromSegments,
+  shiftSegmentsTime,
   STT_LANGUAGES,
 } from "../lib/transcriptHelpers";
 import { mergeBilingualSegments } from "../lib/webSubtitles";
 import { useEditorStore } from "../store/useEditorStore";
 import { extractClipAudioForAi, isTauriRuntime, resolveAssetUrl } from "../lib/tauri";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { FeatureHint } from "./FeatureHelp";
 import type {
   ClipRecord,
@@ -117,6 +121,71 @@ export function TranscriptPane({
   const [translateTarget, setTranslateTarget] = useState("English");
   const [bilingualMode, setBilingualMode] = useState(false);
   const [advancedContextOpen, setAdvancedContextOpen] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+
+  const captionsDirty = useMemo(() => {
+    if (rows.length !== clip.transcript_segments.length) return true;
+    for (let i = 0; i < rows.length; i += 1) {
+      const seg = clip.transcript_segments[i];
+      if (
+        rows[i].start !== formatTimestamp(seg.start_ms) ||
+        rows[i].end !== formatTimestamp(seg.end_ms) ||
+        rows[i].text !== seg.text
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }, [clip.transcript_segments, rows]);
+
+  const handleShiftAll = (offsetMs: number) => {
+    const parsed: TranscriptSegment[] = rows.map((r) => ({
+      start_ms: parseTimestampInput(r.start) ?? 0,
+      end_ms: parseTimestampInput(r.end) ?? 0,
+      text: r.text,
+    }));
+    const shifted = shiftSegmentsTime(parsed, offsetMs);
+    setRows(
+      shifted.map((s) => ({
+        start: formatTimestamp(s.start_ms),
+        end: formatTimestamp(s.end_ms),
+        text: s.text,
+      })),
+    );
+    toast.success(
+      `Shifted all timestamps by ${offsetMs > 0 ? "+" : ""}${(offsetMs / 1000).toFixed(1)}s. Click Save Transcript.`,
+    );
+  };
+
+  const handleMergeWithNext = (idx: number) => {
+    const parsed: TranscriptSegment[] = rows.map((r) => ({
+      start_ms: parseTimestampInput(r.start) ?? 0,
+      end_ms: parseTimestampInput(r.end) ?? 0,
+      text: r.text,
+    }));
+    const merged = mergeAdjacentSegments(parsed, idx);
+    setRows(
+      merged.map((s) => ({
+        start: formatTimestamp(s.start_ms),
+        end: formatTimestamp(s.end_ms),
+        text: s.text,
+      })),
+    );
+    toast.success("Merged with next caption.");
+  };
+
+  const handleDeleteAll = async () => {
+    try {
+      await onSaveTranscript([]);
+      setRows([]);
+      setPage(0);
+      setConfirmClearOpen(false);
+      setFeedback({ kind: "ok", message: "All captions deleted." });
+      toast.success("All captions deleted.");
+    } catch (err) {
+      toast.error(String(err));
+    }
+  };
 
   const autoGlossary = useMemo(
     () => extractAutoGlossary(clip.title, clip.tags, clip.notes),
@@ -747,15 +816,32 @@ export function TranscriptPane({
             {t("transcript.add")}
           </button>
 
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={busy}
-            className="control-surface ml-auto flex min-h-[36px] items-center gap-1.5 px-3 text-xs font-semibold"
-          >
-            <Save className="h-3.5 w-3.5" aria-hidden="true" />
-            {t("transcript.save")}
-          </button>
+          <div className="ml-auto flex items-center gap-2">
+            {captionsDirty && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium"
+                style={{
+                  borderColor: "rgba(245, 158, 11, 0.45)",
+                  backgroundColor: "rgba(245, 158, 11, 0.12)",
+                  color: "#f59e0b",
+                }}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
+                Unsaved
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={busy}
+              className={`flex min-h-[36px] items-center gap-1.5 px-3 text-xs font-semibold ${
+                captionsDirty ? "btn-accent" : "control-surface"
+              }`}
+            >
+              <Save className="h-3.5 w-3.5" aria-hidden="true" />
+              {t("transcript.save")}
+            </button>
+          </div>
         </div>
 
         <div className="space-y-1.5">
@@ -1060,7 +1146,39 @@ export function TranscriptPane({
               ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {rows.length > 0 && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleShiftAll(-500)}
+                  title="Shift all caption timestamps -0.5s"
+                  className="control-surface font-mono-readout min-h-[28px] px-2 text-[10px]"
+                >
+                  -0.5s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleShiftAll(500)}
+                  title="Shift all caption timestamps +0.5s"
+                  className="control-surface font-mono-readout min-h-[28px] px-2 text-[10px]"
+                >
+                  +0.5s
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConfirmClearOpen(true)}
+                  title="Delete all captions"
+                  className="control-surface flex min-h-[28px] items-center gap-1 px-2 text-[11px] font-medium"
+                  style={{ color: "var(--danger)" }}
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                  Delete All
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => setFollowPlayhead((v) => !v)}
@@ -1225,6 +1343,17 @@ export function TranscriptPane({
                         <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
                     </button>
+                    {idx < rows.length - 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleMergeWithNext(idx)}
+                        title="Merge with next caption"
+                        aria-label={`Merge segment ${idx + 1} with next`}
+                        className="control-surface flex min-h-[34px] w-[30px] items-center justify-center"
+                      >
+                        <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setRows((prev) => prev.filter((_, i) => i !== idx))}
@@ -1240,6 +1369,16 @@ export function TranscriptPane({
           </div>
         )}
       </section>
+
+      <ConfirmDialog
+        open={confirmClearOpen}
+        title="Delete all captions?"
+        description={`This will remove all ${rows.length} caption segments from "${clip.title}" and update search/Markdown.`}
+        confirmLabel="Delete All"
+        busy={busy}
+        onCancel={() => setConfirmClearOpen(false)}
+        onConfirm={handleDeleteAll}
+      />
     </div>
   );
 }

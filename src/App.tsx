@@ -834,6 +834,10 @@ export function App() {
   };
 
   const handleOpenPath = async (path: string) => {
+    if (!inTauri) {
+      toast.info("Opening local folders requires ClipContext Desktop.");
+      return;
+    }
     setGlobalError(null);
     try {
       await openPathInExplorer(path);

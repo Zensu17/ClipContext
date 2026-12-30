@@ -47,7 +47,7 @@ Inside that folder:
 - **1-Click AI Polish, Translate & Bilingual Dual-Subtitles:** fix punctuation/technical terms or translate captions (English, Indonesian, Japanese, Korean, Spanish) with an optional **Bilingual (Keep Original)** toggle — plus a **Free (No API Key)** Copy Prompt → Paste JSON workflow.
 - **Subtitle Quality Checker:** automatically flags overlapping timestamps, long lines, and fast reading speeds with a 1-click **Fix All** button.
 - **Text-Based Video Editing:** click the **scissors icon** on any transcript line to cut that moment from the video (click again to restore), synced with timeline Undo/Redo (`Ctrl+Z` / `Ctrl+Y`).
-- Utilities: **Auto-Split**, **Clean Fillers**, **Find & Replace**, **YT Chapters**, **Import `.srt`**.
+- Utilities: **Delete All** (with confirm), **Shift Timestamps (`-0.5s` / `+0.5s`)**, **Merge with Next**, **Unsaved** badge, **Auto-Split**, **Clean Fillers**, **Find & Replace**, **YT Chapters**, **Import `.srt`**.
 
 ### 3. Subtitle Style Studio (**Subtitle Style** tab)
 - **18 studio presets** (`All`, `Viral`, `Boxed`, `Minimal`, `Dev`), **16 fonts**, and **7 ASS animations** (`none`, `fade`, `pop`, `slide_up`, `karaoke`, `word_highlight`, `word_reveal`).
@@ -56,10 +56,10 @@ Inside that folder:
 ### 4. Non-Destructive Video Editor (**Video Edit** tab & Timeline)
 - **Screen Studio Backdrop:** 7 studio presets (`Off`, `Sunset`, `Ocean`, `Carbon`, `Emerald`, `Aurora`, `Paper`) with adjustable **Padding (`%`)** and **Corner Radius (`px`)**, live CSS preview, and fast native FFmpeg render (static PPM gradient + PGM anti-aliased rounded mask).
 - **Auto-Zoom / Spotlight Keyframes:** add smooth `1.25x–2.0x` zoom-in moments focused on any screen corner or center (`crop` + `scale` + `overlay` in native FFmpeg).
-- **Interactive Waveform Timeline:** click/scrub preview, Zoom (`1x`–`4x`), Split (`S`), Bookmark Markers (`M`), Undo/Redo, and amber `Unsaved changes` indicator (auto-saved on export).
+- **Interactive Waveform Timeline:** time ruler ticks, **Auto-Zoom** visual track, click/scrub preview, Zoom (`1x`–`6x` or `Ctrl + Scroll`), **Split (`S`)**, **Trim Start (`I`)**, **Trim End (`O`)**, **Bookmark Markers (`M`)** with prev/next jump, Undo/Redo, and amber `Unsaved changes` indicator (auto-saved on export).
 - **Auto-Remove Silence**, **Aspect Ratio & Framing** (`original`, `16:9`, `9:16`, `1:1`, `4:5` with `blur_bg` or `crop_center`), **Speed (`0.75x`–`2x`)**, **Studio Voice Polish**, and **Privacy Blur Boxes**.
 - **More Video Polish (accordion):** 7 Color Grading presets + Brightness/Contrast/Saturation, Flip Horizontal, Rotate (`0°/90°/180°/270°`, properly swapping ASS dimensions), Audio Gain (`-12dB` to `+12dB`), Mute Audio, Fade In/Out, and Brand Watermark.
-- **Fixed Fullscreen Preview:** fills the screen proportionally with transport bar pinned at the bottom, frame snapshot PNG, volume slider, and live Skip Cuts.
+- **Fixed Fullscreen Preview:** fills the screen proportionally (`F` or double-click) with **Loop Playback**, **Social Safe-Zone Guide (`9:16`/`16:9`)**, **Compare Original**, rotated PNG frame snapshot, volume slider, and live Skip Cuts.
 
 ### 5. Export & AI Agent Context (**Export** & **Notes & AI** tabs)
 - **Saved Studio Recipes:** apply built-in recipes (`TikTok Dev Short`, `Screen Studio Demo`, `Clean YouTube Tutorial`) or save your own custom look (aspect ratio + backdrop + color grade + subtitle style) for 1-click reuse.

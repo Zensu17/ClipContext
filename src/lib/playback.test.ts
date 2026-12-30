@@ -6,6 +6,8 @@ import {
   resolvePlaybackSkip,
   restoreTimeRange,
   sortKeepRanges,
+  trimAfterMs,
+  trimBeforeMs,
 } from "./playback";
 
 describe("playback cut-skip helper", () => {
@@ -132,5 +134,21 @@ describe("text-based editing range helpers", () => {
 
     useEditorStore.getState().removeZoomKeyframe("z-1");
     expect(useEditorStore.getState().edits.zoom_keyframes).toHaveLength(0);
+  });
+
+  it("trims start (I) and end (O) safely via helpers and store", () => {
+    const base = [{ start_ms: 0, end_ms: 10000 }];
+    expect(trimBeforeMs(base, 2500, 10000)).toEqual([{ start_ms: 2500, end_ms: 10000 }]);
+    expect(trimAfterMs(base, 7000, 10000)).toEqual([{ start_ms: 0, end_ms: 7000 }]);
+    // Never erases the entire clip.
+    expect(trimBeforeMs(base, 10000, 10000)).toEqual(base);
+    expect(trimAfterMs(base, 0, 10000)).toEqual(base);
+
+    useEditorStore.getState().hydrate("clip-4", undefined, 10000);
+    expect(useEditorStore.getState().trimStartAt(2000, 10000)).toBe(true);
+    expect(useEditorStore.getState().trimEndAt(8000, 10000)).toBe(true);
+    expect(useEditorStore.getState().edits.keep_ranges).toEqual([
+      { start_ms: 2000, end_ms: 8000 },
+    ]);
   });
 });
