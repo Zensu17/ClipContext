@@ -73,6 +73,7 @@ interface ClipWorkspaceProps {
     format: "srt" | "ass" | "vtt",
     style: SubtitleStyle,
     destinationPath: string | null,
+    edits?: ClipEditPlan,
   ) => Promise<string>;
   onCopyAiContext: (id: string) => Promise<void>;
   onOpenPath: (path: string) => Promise<void>;
@@ -132,6 +133,7 @@ export function ClipWorkspace({
     edits,
     past,
     future,
+    dirty,
     waveform,
     drawingBlur,
     hydrate,
@@ -534,6 +536,13 @@ export function ClipWorkspace({
                 >
                   {tab.icon}
                   {tab.label}
+                  {tab.id === "edit" && dirty && (
+                    <span
+                      className="h-1.5 w-1.5 rounded-full bg-amber-400"
+                      title="Unsaved changes"
+                      aria-label="Unsaved changes"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -581,6 +590,7 @@ export function ClipWorkspace({
                   durationMs={clip.duration_ms}
                   edits={edits}
                   drawingBlur={drawingBlur}
+                  dirty={dirty}
                   busy={busy}
                   onEditsChange={commitEdits}
                   onToggleDrawingBlur={setDrawingBlur}

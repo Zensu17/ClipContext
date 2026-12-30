@@ -771,6 +771,7 @@ pub fn remap_segments_for_edits(
     out
 }
 
+#[cfg(test)]
 pub fn format_ass(segments: &[TranscriptSegment], style: &SubtitleStyle) -> String {
     format_ass_for_resolution(segments, style, 1920, 1080)
 }

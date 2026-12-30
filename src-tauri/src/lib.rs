@@ -7,7 +7,7 @@ mod transcribe;
 
 use db::{ClipEditPlan, ClipRecord, ClipSummary, Database, KeepRange, NewClipInput, TranscriptSegment};
 use export::{
-    chunk_segments_for_captions, format_ai_context, format_ass, format_ass_for_resolution,
+    chunk_segments_for_captions, format_ai_context, format_ass_for_resolution,
     format_srt_wrapped, format_vtt, remap_segments_for_edits, write_markdown_file, SubtitleStyle,
 };
 use ffmpeg::{
@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use transcribe::{detect_stt_engine, parse_srt, transcribe_clip_with_progress, SttEngineStatus};
 
 #[derive(Debug, Clone, Serialize)]
@@ -549,6 +549,7 @@ async fn export_subtitle_file(
     id: String,
     format: String,
     style: Option<SubtitleStyle>,
+    edits: Option<ClipEditPlan>,
     destination_path: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -580,6 +581,8 @@ async fn export_subtitle_file(
     );
 
     let sub_style = style.unwrap_or_default();
+    let plan = edits.unwrap_or_else(|| clip.edits.clone());
+    let video_path = PathBuf::from(&clip.file_path);
     let output_path = match destination_path
         .map(|p| p.trim().to_string())
         .filter(|p| !p.is_empty())
@@ -595,14 +598,38 @@ async fn export_subtitle_file(
         }
     };
 
-    let segments = clip.transcript_segments;
+    let raw_segments = clip.transcript_segments;
     let ext_owned = ext.to_string();
     let clip_id_evt = id.clone();
     let out_for_worker = output_path.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
+        let speed = plan.speed.clamp(0.5, 4.0);
+        let needs_remap = !plan.keep_ranges.is_empty() || (speed - 1.0).abs() >= 0.01;
+        let segments = if needs_remap {
+            remap_segments_for_edits(&raw_segments, &plan.keep_ranges, speed)
+        } else {
+            raw_segments
+        };
+
         let content = match ext_owned.as_str() {
-            "ass" => format_ass(&segments, &sub_style),
+            "ass" => {
+                let (base_w, base_h) = if plan.aspect_ratio == "original" && video_path.exists() {
+                    probe_media(&video_path)
+                        .map(|p| (p.width, p.height))
+                        .unwrap_or((1920, 1080))
+                } else {
+                    (1920, 1080)
+                };
+                let (src_w, src_h) = if plan.rotate_deg == 90 || plan.rotate_deg == 270 {
+                    (base_h, base_w)
+                } else {
+                    (base_w, base_h)
+                };
+                let (target_w, target_h) =
+                    target_dimensions(&plan.aspect_ratio, src_w, src_h, false);
+                format_ass_for_resolution(&segments, &sub_style, target_w, target_h)
+            }
             "vtt" => format_vtt(&segments, sub_style.max_chars_per_line),
             _ => format_srt_wrapped(&segments, sub_style.max_chars_per_line),
         };
@@ -648,6 +675,28 @@ fn make_clip_slug(title: &str) -> String {
     } else {
         safe_slug
     }
+}
+
+#[tauri::command]
+fn get_clip_subtitle_style(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<Option<serde_json::Value>, String> {
+    let filename = format!("{}.subtitle-style.json", id);
+    let candidates = [
+        state.paths.markdown_dir.join(&filename),
+        state.paths.clips_dir.join(&filename),
+    ];
+    for candidate in candidates {
+        if candidate.is_file() {
+            let raw = std::fs::read_to_string(&candidate)
+                .map_err(|e| format!("Failed to read subtitle style sidecar: {}", e))?;
+            let parsed: serde_json::Value = serde_json::from_str(&raw)
+                .map_err(|e| format!("Failed to parse subtitle style sidecar: {}", e))?;
+            return Ok(Some(parsed));
+        }
+    }
+    Ok(None)
 }
 
 #[tauri::command]
@@ -754,10 +803,15 @@ async fn export_video_clip(
         .sum();
     let total_ms = ((kept_ms as f64) / speed).round() as u64;
 
+    let (src_w, src_h) = if plan.rotate_deg == 90 || plan.rotate_deg == 270 {
+        (probe.height, probe.width)
+    } else {
+        (probe.width, probe.height)
+    };
     let (target_w, target_h) = target_dimensions(
         &plan.aspect_ratio,
-        probe.width,
-        probe.height,
+        src_w,
+        src_h,
         config.tier == "eco",
     );
 
@@ -925,11 +979,16 @@ fn open_path_in_explorer(path: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let paths = AppPaths::resolve().expect("Failed to resolve ClipContext data directory");
+    let root_dir = paths.root.clone();
     let db = Database::open(&paths.db_path).expect("Failed to open ClipContext SQLite database");
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .setup(move |app| {
+            let _ = app.asset_protocol_scope().allow_directory(&root_dir, true);
+            Ok(())
+        })
         .manage(AppState {
             db,
             paths,
@@ -944,6 +1003,7 @@ pub fn run() {
             get_recording_status,
             list_clips,
             get_clip,
+            get_clip_subtitle_style,
             start_recording,
             stop_recording,
             import_video,

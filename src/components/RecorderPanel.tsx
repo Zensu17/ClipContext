@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface RecorderPanelProps {
   open: boolean;
@@ -19,6 +19,13 @@ export function RecorderPanel({
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState("");
   const [audioDevice, setAudioDevice] = useState<string>(audioDevices[0] ?? "");
+  const userPickedMic = useRef(false);
+
+  useEffect(() => {
+    if (audioDevices.length > 0 && !audioDevice && !userPickedMic.current) {
+      setAudioDevice(audioDevices[0]);
+    }
+  }, [audioDevices, audioDevice]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,7 +86,10 @@ export function RecorderPanel({
               <select
                 id="rec-audio"
                 value={audioDevice}
-                onChange={(e) => setAudioDevice(e.target.value)}
+                onChange={(e) => {
+                  userPickedMic.current = true;
+                  setAudioDevice(e.target.value);
+                }}
                 className="field-input min-h-[38px] w-full px-2.5 text-sm"
               >
                 <option value="">No microphone (screen only)</option>

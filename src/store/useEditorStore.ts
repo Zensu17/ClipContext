@@ -13,6 +13,7 @@ interface EditorState {
   edits: ClipEditPlan;
   past: ClipEditPlan[];
   future: ClipEditPlan[];
+  dirty: boolean;
   waveform: number[];
   drawingBlur: boolean;
   playheadMs: number;
@@ -20,6 +21,7 @@ interface EditorState {
   previewCuts: boolean;
 
   hydrate: (clipId: string, edits: ClipEditPlan | undefined, durationMs: number) => void;
+  markSaved: () => void;
   setWaveform: (peaks: number[]) => void;
   setDrawingBlur: (active: boolean) => void;
   setPlayheadMs: (ms: number) => void;
@@ -63,6 +65,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   edits: DEFAULT_EDIT_PLAN,
   past: [],
   future: [],
+  dirty: false,
   waveform: [],
   drawingBlur: false,
   playheadMs: 0,
@@ -75,12 +78,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       edits: normalizeEdits(edits, durationMs),
       past: [],
       future: [],
+      dirty: false,
       waveform: [],
       drawingBlur: false,
       playheadMs: 0,
       isPlaying: false,
     });
   },
+
+  markSaved: () => set({ dirty: false }),
 
   setWaveform: (peaks) => set({ waveform: peaks }),
   setDrawingBlur: (active) => set({ drawingBlur: active }),
@@ -94,6 +100,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       edits: next,
       past: [...past.slice(-(MAX_HISTORY - 1)), edits],
       future: [],
+      dirty: true,
     });
   },
 
@@ -105,6 +112,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       edits: previous,
       past: past.slice(0, -1),
       future: [edits, ...future.slice(0, MAX_HISTORY - 1)],
+      dirty: true,
     });
     return previous;
   },
@@ -117,6 +125,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       edits: next,
       past: [...past.slice(-(MAX_HISTORY - 1)), edits],
       future: future.slice(1),
+      dirty: true,
     });
     return next;
   },

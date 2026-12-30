@@ -35,6 +35,7 @@ interface VideoEditPaneProps {
   durationMs: number;
   edits: ClipEditPlan;
   drawingBlur: boolean;
+  dirty?: boolean;
   busy: boolean;
   onEditsChange: (next: ClipEditPlan) => void;
   onToggleDrawingBlur: (active: boolean) => void;
@@ -66,6 +67,7 @@ export function VideoEditPane({
   clipId,
   edits,
   drawingBlur,
+  dirty = false,
   busy,
   onEditsChange,
   onToggleDrawingBlur,
@@ -627,7 +629,20 @@ export function VideoEditPane({
         </section>
       )}
 
-      <div className="flex justify-end">
+      <div className="flex items-center justify-end gap-3">
+        {dirty && (
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium"
+            style={{
+              borderColor: "rgba(245, 158, 11, 0.45)",
+              backgroundColor: "rgba(245, 158, 11, 0.12)",
+              color: "#f59e0b",
+            }}
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
+            Unsaved changes
+          </span>
+        )}
         <button
           type="submit"
           onClick={() => void handleSave()}

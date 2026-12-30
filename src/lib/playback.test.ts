@@ -31,27 +31,38 @@ describe("useEditorStore playback and timeline actions", () => {
     store.hydrate("clip-1", undefined, 10000);
 
     expect(useEditorStore.getState().playheadMs).toBe(0);
+    expect(useEditorStore.getState().dirty).toBe(false);
     expect(useEditorStore.getState().edits.keep_ranges).toEqual([
       { start_ms: 0, end_ms: 10000 },
     ]);
 
     useEditorStore.getState().setPlayheadMs(4000);
     expect(useEditorStore.getState().playheadMs).toBe(4000);
+    expect(useEditorStore.getState().dirty).toBe(false);
 
     expect(useEditorStore.getState().splitAt(4000, 10000)).toBe(true);
+    expect(useEditorStore.getState().dirty).toBe(true);
     expect(useEditorStore.getState().edits.keep_ranges).toEqual([
       { start_ms: 0, end_ms: 4000 },
       { start_ms: 4000, end_ms: 10000 },
     ]);
 
+    useEditorStore.getState().markSaved();
+    expect(useEditorStore.getState().dirty).toBe(false);
+
     expect(useEditorStore.getState().removeRange(0)).toBe(true);
+    expect(useEditorStore.getState().dirty).toBe(true);
     expect(useEditorStore.getState().edits.keep_ranges).toEqual([
       { start_ms: 4000, end_ms: 10000 },
     ]);
 
+    useEditorStore.getState().markSaved();
     useEditorStore.getState().undo();
+    expect(useEditorStore.getState().dirty).toBe(true);
     expect(useEditorStore.getState().edits.keep_ranges).toHaveLength(2);
+    useEditorStore.getState().markSaved();
     useEditorStore.getState().redo();
+    expect(useEditorStore.getState().dirty).toBe(true);
     expect(useEditorStore.getState().edits.keep_ranges).toHaveLength(1);
 
     useEditorStore.getState().addMarker(5500, "Intro");

@@ -26,6 +26,7 @@ import {
   exportVideoClip,
   getAiContextText,
   getClip,
+  getClipSubtitleStyle,
   getEnvironmentStatus,
   getRecordingStatus,
   importSrt,
@@ -287,6 +288,15 @@ export function App() {
       .finally(() => {
         if (!cancelled) setClipLoading(false);
       });
+    void getClipSubtitleStyle(selectedId)
+      .then((sidecar) => {
+        if (cancelled || !sidecar) return;
+        setSubtitleStyle((prev) => {
+          const merged = { ...prev, ...sidecar };
+          return JSON.stringify(merged) === JSON.stringify(prev) ? prev : merged;
+        });
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -304,6 +314,15 @@ export function App() {
             if (!prev || prev.id !== record.id || prev.updated_at !== record.updated_at) {
               setSelectedClip(record);
             }
+          })
+          .catch(() => undefined);
+        void getClipSubtitleStyle(selectedId)
+          .then((sidecar) => {
+            if (!sidecar) return;
+            setSubtitleStyle((prev) => {
+              const merged = { ...prev, ...sidecar };
+              return JSON.stringify(merged) === JSON.stringify(prev) ? prev : merged;
+            });
           })
           .catch(() => undefined);
       }
@@ -439,6 +458,7 @@ export function App() {
     try {
       const updated = await updateClipEdits(id, edits);
       setSelectedClip(updated);
+      useEditorStore.getState().markSaved();
     } finally {
       setBusyAction(false);
     }
@@ -513,6 +533,11 @@ export function App() {
   ) => {
     setBusyAction(true);
     try {
+      if (useEditorStore.getState().dirty) {
+        const updated = await updateClipEdits(id, edits);
+        setSelectedClip(updated);
+        useEditorStore.getState().markSaved();
+      }
       return await exportVideoClip(id, startSec, endSec, burnSubtitles, style, edits);
     } finally {
       setBusyAction(false);
@@ -528,10 +553,11 @@ export function App() {
     format: "srt" | "ass" | "vtt",
     style: SubtitleStyle,
     destinationPath: string | null,
+    edits?: ClipEditPlan,
   ) => {
     setBusyAction(true);
     try {
-      return await exportSubtitleFile(id, format, style, destinationPath);
+      return await exportSubtitleFile(id, format, style, destinationPath, edits);
     } finally {
       setBusyAction(false);
     }

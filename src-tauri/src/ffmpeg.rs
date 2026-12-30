@@ -1466,4 +1466,12 @@ mod tests {
         assert!(sw_args.contains(&"-threads".to_string()));
         assert!(sw_args.contains(&"2".to_string()));
     }
+
+    #[test]
+    fn swaps_dimensions_for_rotated_original_aspect() {
+        assert_eq!(target_dimensions("original", 1920, 1080, false), (1920, 1080));
+        // 90° / 270° rotated caller swaps (probe.height, probe.width) before target_dimensions.
+        assert_eq!(target_dimensions("original", 1080, 1920, false), (1080, 1920));
+        assert_eq!(target_dimensions("original", 1080, 1920, true), (404, 720));
+    }
 }

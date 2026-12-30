@@ -51,6 +51,10 @@ export async function getClip(id: string): Promise<ClipRecord | null> {
   return invoke<ClipRecord | null>("get_clip", { id });
 }
 
+export async function getClipSubtitleStyle(id: string): Promise<Partial<SubtitleStyle> | null> {
+  return invoke<Partial<SubtitleStyle> | null>("get_clip_subtitle_style", { id });
+}
+
 export async function startRecording(
   title: string,
   tags: string,
@@ -193,11 +197,13 @@ export async function exportSubtitleFile(
   format: "srt" | "ass" | "vtt",
   style?: SubtitleStyle,
   destinationPath?: string | null,
+  edits?: ClipEditPlan,
 ): Promise<string> {
   return invoke<string>("export_subtitle_file", {
     id,
     format,
     style: style ?? null,
+    edits: edits ?? null,
     destinationPath: destinationPath ?? null,
   });
 }

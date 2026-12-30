@@ -39,6 +39,7 @@ interface ExportPaneProps {
     format: "srt" | "ass" | "vtt",
     style: SubtitleStyle,
     destinationPath: string | null,
+    edits?: ClipEditPlan,
   ) => Promise<string>;
   onOpenPath: (path: string) => Promise<void>;
   onApplyQuickPreset?: (edits: ClipEditPlan, style: SubtitleStyle) => void;
@@ -187,7 +188,7 @@ export function ExportPane({
 
     setExportingSub(true);
     try {
-      const outPath = await onExportSubtitle(clip.id, subFormat, subtitleStyle, destination);
+      const outPath = await onExportSubtitle(clip.id, subFormat, subtitleStyle, destination, edits);
       setSubOutput(outPath);
       toast.success(`Exported .${subFormat} subtitle file.`);
     } catch (err) {
