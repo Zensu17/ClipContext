@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { useEditorStore } from "../store/useEditorStore";
-import { resolvePlaybackSkip, sortKeepRanges } from "./playback";
+import {
+  cutTimeRange,
+  isRangeCut,
+  resolvePlaybackSkip,
+  restoreTimeRange,
+  sortKeepRanges,
+} from "./playback";
 
 describe("playback cut-skip helper", () => {
   it("continues inside kept ranges or when ranges are empty", () => {
@@ -72,5 +78,42 @@ describe("useEditorStore playback and timeline actions", () => {
 
     useEditorStore.getState().removeMarker(markers[0].id);
     expect(useEditorStore.getState().edits.markers ?? []).toHaveLength(0);
+  });
+});
+
+describe("text-based editing range helpers", () => {
+  it("cuts, detects, and restores ranges while protecting against empty clips", () => {
+    const base = [{ start_ms: 0, end_ms: 10000 }];
+    const cut = cutTimeRange(base, 2000, 5000, 10000);
+    expect(cut).toEqual([
+      { start_ms: 0, end_ms: 2000 },
+      { start_ms: 5000, end_ms: 10000 },
+    ]);
+    expect(isRangeCut(2000, 5000, cut)).toBe(true);
+    expect(isRangeCut(0, 2000, cut)).toBe(false);
+
+    // Refuses to cut the entire clip.
+    expect(cutTimeRange(base, 0, 10000, 10000)).toEqual(base);
+
+    const restored = restoreTimeRange(cut, 2000, 5000);
+    expect(restored).toEqual([{ start_ms: 0, end_ms: 10000 }]);
+  });
+
+  it("wires cutRange and restoreRange through useEditorStore with undo/redo", () => {
+    useEditorStore.getState().hydrate("clip-2", undefined, 10000);
+    expect(useEditorStore.getState().cutRange(3000, 6000, 10000)).toBe(true);
+    expect(useEditorStore.getState().dirty).toBe(true);
+    expect(useEditorStore.getState().edits.keep_ranges).toEqual([
+      { start_ms: 0, end_ms: 3000 },
+      { start_ms: 6000, end_ms: 10000 },
+    ]);
+
+    expect(useEditorStore.getState().restoreRange(3000, 6000)).toBe(true);
+    expect(useEditorStore.getState().edits.keep_ranges).toEqual([
+      { start_ms: 0, end_ms: 10000 },
+    ]);
+
+    useEditorStore.getState().undo();
+    expect(useEditorStore.getState().edits.keep_ranges).toHaveLength(2);
   });
 });

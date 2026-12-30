@@ -22,7 +22,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { formatTimestamp } from "../lib/format";
 import { isTauriRuntime } from "../lib/tauri";
-import { VIDEO_FILTER_PRESETS } from "../lib/videoFilters";
+import { BACKDROP_PRESETS, VIDEO_FILTER_PRESETS } from "../lib/videoFilters";
 import type {
   AspectRatioId,
   BlurRegion,
@@ -241,6 +241,82 @@ export function VideoEditPane({
             >
               Center Crop (Fill)
             </button>
+          </div>
+        )}
+      </section>
+
+      {/* 2b. Screen Studio Backdrop */}
+      <section aria-label="Screen Studio backdrop" className="studio-card space-y-3 p-4">
+        <div className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
+          <div>
+            <h3 className="text-sm font-semibold">Screen Studio Backdrop</h3>
+            <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+              Frame your video on a gradient canvas with rounded corners and soft shadow.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-4 gap-2 sm:grid-cols-7" role="group" aria-label="Backdrop preset">
+          {BACKDROP_PRESETS.map((preset) => {
+            const active = (edits.backdrop_preset ?? "none") === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onEditsChange({ ...edits, backdrop_preset: preset.id })}
+                className={`flex flex-col items-center gap-1 rounded-[7px] border p-1.5 text-[10px] font-medium transition-colors ${
+                  active ? "border-[var(--accent)]" : "border-[var(--border-subtle)]"
+                }`}
+                style={{
+                  backgroundColor: active ? "var(--accent-soft)" : "var(--bg-elevated)",
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-6 w-full rounded-[4px] border border-white/15"
+                  style={{ background: preset.swatchCss }}
+                />
+                <span>{preset.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {(edits.backdrop_preset ?? "none") !== "none" && (
+          <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">
+            <div>
+              <label htmlFor="backdrop-pad" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
+                <span>Padding</span>
+                <span className="font-mono-readout">{edits.backdrop_padding ?? 8}%</span>
+              </label>
+              <StudioSlider
+                id="backdrop-pad"
+                ariaLabel="Backdrop padding"
+                min={2}
+                max={18}
+                step={1}
+                value={edits.backdrop_padding ?? 8}
+                onValueChange={(v) => onEditsChange({ ...edits, backdrop_padding: v })}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="backdrop-radius" className="mb-1 flex justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
+                <span>Corner Radius</span>
+                <span className="font-mono-readout">{edits.backdrop_radius ?? 16}px</span>
+              </label>
+              <StudioSlider
+                id="backdrop-radius"
+                ariaLabel="Backdrop corner radius"
+                min={0}
+                max={32}
+                step={2}
+                value={edits.backdrop_radius ?? 16}
+                onValueChange={(v) => onEditsChange({ ...edits, backdrop_radius: v })}
+              />
+            </div>
           </div>
         )}
       </section>

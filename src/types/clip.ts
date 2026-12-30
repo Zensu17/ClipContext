@@ -62,6 +62,15 @@ export type WatermarkPosition =
 
 export type AspectRatioId = "original" | "16:9" | "9:16" | "1:1" | "4:5";
 
+export type BackdropPresetId =
+  | "none"
+  | "sunset_amber"
+  | "ocean_slate"
+  | "midnight_carbon"
+  | "emerald_mint"
+  | "violet_aurora"
+  | "warm_paper";
+
 export interface ClipEditPlan {
   keep_ranges: KeepRange[];
   aspect_ratio: AspectRatioId;
@@ -82,6 +91,9 @@ export interface ClipEditPlan {
   audio_gain_db?: number;
   mute_audio?: boolean;
   markers?: TimelineMarker[];
+  backdrop_preset?: BackdropPresetId;
+  backdrop_padding?: number;
+  backdrop_radius?: number;
 }
 
 export const DEFAULT_EDIT_PLAN: ClipEditPlan = {
@@ -104,6 +116,9 @@ export const DEFAULT_EDIT_PLAN: ClipEditPlan = {
   audio_gain_db: 0,
   mute_audio: false,
   markers: [],
+  backdrop_preset: "none",
+  backdrop_padding: 8,
+  backdrop_radius: 16,
 };
 
 export interface ClipRecord extends ClipSummary {
@@ -261,4 +276,13 @@ export interface SubtitleExportProgressEvent {
   format: "srt" | "ass" | "vtt" | string;
   stage: "formatting" | "done" | string;
   output_path: string | null;
+}
+
+export interface WhisperModelInfo {
+  id: string;
+  label: string;
+  approx_size_mb: number;
+  tier_hint: string;
+  downloaded: boolean;
+  disk_size_mb: number | null;
 }

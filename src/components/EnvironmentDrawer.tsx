@@ -1,8 +1,14 @@
-import { Cpu, FolderOpen, RefreshCw, SlidersHorizontal, X } from "lucide-react";
+import { Cpu, Download, FolderOpen, RefreshCw, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { EnvironmentStatus, PerformanceSettings } from "../types/clip";
+import { toast } from "sonner";
+import {
+  deleteWhisperModel,
+  downloadWhisperModel,
+  listWhisperModels,
+} from "../lib/tauri";
+import type { EnvironmentStatus, PerformanceSettings, WhisperModelInfo } from "../types/clip";
 import { StudioSwitch } from "./StudioControls";
 
 interface EnvironmentDrawerProps {
@@ -68,12 +74,55 @@ export function EnvironmentDrawer({
     reduced_effects: false,
   });
   const [saveMessage, setSaveMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [models, setModels] = useState<WhisperModelInfo[]>([]);
+  const [busyModelId, setBusyModelId] = useState<string | null>(null);
 
   useEffect(() => {
     if (env?.settings) {
       setDraft(env.settings);
     }
   }, [env?.settings]);
+
+  useEffect(() => {
+    if (!open || !inTauri) return;
+    let cancelled = false;
+    void listWhisperModels()
+      .then((list) => {
+        if (!cancelled) setModels(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, inTauri]);
+
+  const handleDownloadModel = async (modelId: string) => {
+    setBusyModelId(modelId);
+    try {
+      const updated = await downloadWhisperModel(modelId);
+      setModels(updated);
+      onRefresh();
+      toast.success(`Whisper "${modelId}" downloaded.`);
+    } catch (err) {
+      toast.error(String(err));
+    } finally {
+      setBusyModelId(null);
+    }
+  };
+
+  const handleDeleteModel = async (modelId: string) => {
+    setBusyModelId(modelId);
+    try {
+      const updated = await deleteWhisperModel(modelId);
+      setModels(updated);
+      onRefresh();
+      toast.success(`Whisper "${modelId}" removed from cache.`);
+    } catch (err) {
+      toast.error(String(err));
+    } finally {
+      setBusyModelId(null);
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -260,6 +309,99 @@ export function EnvironmentDrawer({
                       })}
                     </select>
                   </div>
+
+                  {models.length > 0 && (
+                    <div
+                      className="space-y-2 rounded-[8px] border p-3"
+                      style={{
+                        borderColor: "var(--border-subtle)",
+                        backgroundColor: "var(--bg-canvas)",
+                      }}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold">Whisper Model Manager</span>
+                        <span className="text-[10px]" style={{ color: "var(--text-secondary)" }}>
+                          {models.filter((m) => m.downloaded).length}/{models.length} cached
+                        </span>
+                      </div>
+
+                      <ul className="space-y-1.5">
+                        {models.map((m) => {
+                          const isBusy = busyModelId === m.id;
+                          const isActive = draft.whisper_model === m.id;
+                          return (
+                            <li
+                              key={m.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border px-2.5 py-1.5 text-xs"
+                              style={{
+                                borderColor: isActive ? "var(--accent)" : "var(--border-subtle)",
+                                backgroundColor: "var(--bg-elevated)",
+                              }}
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="font-mono-readout font-semibold">{m.label}</span>
+                                <span
+                                  className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                                  style={{
+                                    backgroundColor: "var(--bg-canvas)",
+                                    color: "var(--text-secondary)",
+                                  }}
+                                >
+                                  {m.tier_hint}
+                                </span>
+                                <span
+                                  className="font-mono-readout text-[10px]"
+                                  style={{ color: "var(--text-secondary)" }}
+                                >
+                                  {m.downloaded && m.disk_size_mb
+                                    ? `${m.disk_size_mb} MB`
+                                    : `~${m.approx_size_mb} MB`}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                {m.downloaded ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setDraft((prev) => ({ ...prev, whisper_model: m.id }))
+                                      }
+                                      className={`min-h-[26px] px-2 text-[11px] font-medium ${
+                                        isActive ? "btn-accent" : "control-surface"
+                                      }`}
+                                    >
+                                      {isActive ? "Selected" : "Use"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busyModelId !== null}
+                                      onClick={() => void handleDeleteModel(m.id)}
+                                      aria-label={`Delete ${m.label} model`}
+                                      className="control-surface flex h-[26px] w-[26px] items-center justify-center"
+                                      style={{ color: "var(--danger)" }}
+                                    >
+                                      <Trash2 className="h-3 w-3" aria-hidden="true" />
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busyModelId !== null}
+                                    onClick={() => void handleDownloadModel(m.id)}
+                                    className="control-surface flex min-h-[26px] items-center gap-1 px-2 text-[11px] font-medium"
+                                  >
+                                    <Download className="h-3 w-3" aria-hidden="true" />
+                                    {isBusy ? "Downloading..." : "Download"}
+                                  </button>
+                                )}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>

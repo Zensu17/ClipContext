@@ -1,4 +1,4 @@
-import type { ClipEditPlan, VideoFilterPresetId } from "../types/clip";
+import type { BackdropPresetId, ClipEditPlan, VideoFilterPresetId } from "../types/clip";
 
 export interface VideoFilterPresetMeta {
   id: VideoFilterPresetId;
@@ -59,4 +59,60 @@ export function buildCssVideoTransform(edits: ClipEditPlan): string {
   const deg = edits.rotate_deg ?? 0;
   if (deg !== 0) parts.push(`rotate(${deg}deg)`);
   return parts.length > 0 ? parts.join(" ") : "none";
+}
+
+export interface BackdropPresetMeta {
+  id: BackdropPresetId;
+  label: string;
+  cssGradient: string;
+  swatchCss: string;
+}
+
+export const BACKDROP_PRESETS: BackdropPresetMeta[] = [
+  {
+    id: "none",
+    label: "Off",
+    cssGradient: "none",
+    swatchCss: "linear-gradient(135deg, #1f2430 0%, #14171f 100%)",
+  },
+  {
+    id: "sunset_amber",
+    label: "Sunset",
+    cssGradient: "linear-gradient(135deg, #f97316 0%, #be123c 100%)",
+    swatchCss: "linear-gradient(135deg, #f97316 0%, #be123c 100%)",
+  },
+  {
+    id: "ocean_slate",
+    label: "Ocean",
+    cssGradient: "linear-gradient(135deg, #0ea5e9 0%, #1e3a8a 100%)",
+    swatchCss: "linear-gradient(135deg, #0ea5e9 0%, #1e3a8a 100%)",
+  },
+  {
+    id: "midnight_carbon",
+    label: "Carbon",
+    cssGradient: "linear-gradient(135deg, #334155 0%, #090d16 100%)",
+    swatchCss: "linear-gradient(135deg, #334155 0%, #090d16 100%)",
+  },
+  {
+    id: "emerald_mint",
+    label: "Emerald",
+    cssGradient: "linear-gradient(135deg, #10b981 0%, #0f766e 100%)",
+    swatchCss: "linear-gradient(135deg, #10b981 0%, #0f766e 100%)",
+  },
+  {
+    id: "violet_aurora",
+    label: "Aurora",
+    cssGradient: "linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%)",
+    swatchCss: "linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%)",
+  },
+  {
+    id: "warm_paper",
+    label: "Paper",
+    cssGradient: "linear-gradient(135deg, #fef3c7 0%, #cbd5e1 100%)",
+    swatchCss: "linear-gradient(135deg, #fef3c7 0%, #cbd5e1 100%)",
+  },
+];
+
+export function getBackdropPreset(id: BackdropPresetId | undefined): BackdropPresetMeta {
+  return BACKDROP_PRESETS.find((p) => p.id === id) ?? BACKDROP_PRESETS[0];
 }

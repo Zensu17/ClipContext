@@ -68,6 +68,9 @@ pub struct ClipEditPlan {
     pub audio_gain_db: f32,
     pub mute_audio: bool,
     pub markers: Vec<TimelineMarker>,
+    pub backdrop_preset: String,
+    pub backdrop_padding: u8,
+    pub backdrop_radius: u8,
 }
 
 impl Default for ClipEditPlan {
@@ -92,6 +95,9 @@ impl Default for ClipEditPlan {
             audio_gain_db: 0.0,
             mute_audio: false,
             markers: Vec::new(),
+            backdrop_preset: "none".to_string(),
+            backdrop_padding: 8,
+            backdrop_radius: 16,
         }
     }
 }
@@ -778,6 +784,9 @@ mod tests {
                 time_ms: 1000,
                 label: "Key moment".to_string(),
             }],
+            backdrop_preset: "ocean_slate".to_string(),
+            backdrop_padding: 8,
+            backdrop_radius: 16,
         };
         let saved = db.update_clip_edits("clip-edit", &plan).expect("save edits");
         assert_eq!(saved.edits, plan);

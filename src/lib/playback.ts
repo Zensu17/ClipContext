@@ -33,3 +33,91 @@ export function resolvePlaybackSkip(
 
   return { action: "stop", targetMs: sortedRanges[sortedRanges.length - 1].end_ms };
 }
+
+/**
+ * True when less than half of `[startMs, endMs]` is covered by `keepRanges`.
+ */
+export function isRangeCut(
+  startMs: number,
+  endMs: number,
+  keepRanges: KeepRange[],
+): boolean {
+  if (keepRanges.length === 0 || endMs <= startMs) return false;
+  const total = endMs - startMs;
+  let covered = 0;
+  for (let i = 0; i < keepRanges.length; i += 1) {
+    const r = keepRanges[i];
+    const ovStart = Math.max(startMs, r.start_ms);
+    const ovEnd = Math.min(endMs, r.end_ms);
+    if (ovEnd > ovStart) covered += ovEnd - ovStart;
+  }
+  return covered / total < 0.5;
+}
+
+/**
+ * Subtract `[cutStartMs, cutEndMs]` from `keepRanges`, keeping fragments >= 150ms.
+ * Refuses to erase the entire clip (returns original normalized ranges if empty).
+ */
+export function cutTimeRange(
+  keepRanges: KeepRange[],
+  cutStartMs: number,
+  cutEndMs: number,
+  durationMs: number,
+): KeepRange[] {
+  const base =
+    keepRanges.length > 0
+      ? sortKeepRanges(keepRanges)
+      : durationMs > 0
+        ? [{ start_ms: 0, end_ms: Math.round(durationMs) }]
+        : [];
+  if (base.length === 0 || cutEndMs <= cutStartMs) return base;
+
+  const cs = Math.max(0, Math.round(cutStartMs));
+  const ce = Math.round(cutEndMs);
+  const next: KeepRange[] = [];
+
+  for (let i = 0; i < base.length; i += 1) {
+    const r = base[i];
+    if (ce <= r.start_ms || cs >= r.end_ms) {
+      next.push(r);
+      continue;
+    }
+    if (cs - r.start_ms >= 150) {
+      next.push({ start_ms: r.start_ms, end_ms: cs });
+    }
+    if (r.end_ms - ce >= 150) {
+      next.push({ start_ms: ce, end_ms: r.end_ms });
+    }
+  }
+
+  return next.length > 0 ? next : base;
+}
+
+/**
+ * Restore `[addStartMs, addEndMs]` into `keepRanges`, merging overlapping or
+ * adjacent spans separated by <= 150ms.
+ */
+export function restoreTimeRange(
+  keepRanges: KeepRange[],
+  addStartMs: number,
+  addEndMs: number,
+): KeepRange[] {
+  const s = Math.max(0, Math.round(addStartMs));
+  const e = Math.round(addEndMs);
+  if (e <= s) return keepRanges;
+
+  const combined = sortKeepRanges([...keepRanges, { start_ms: s, end_ms: e }]);
+  const merged: KeepRange[] = [];
+
+  for (let i = 0; i < combined.length; i += 1) {
+    const r = combined[i];
+    const last = merged[merged.length - 1];
+    if (last && r.start_ms <= last.end_ms + 150) {
+      last.end_ms = Math.max(last.end_ms, r.end_ms);
+    } else {
+      merged.push({ start_ms: r.start_ms, end_ms: r.end_ms });
+    }
+  }
+
+  return merged;
+}

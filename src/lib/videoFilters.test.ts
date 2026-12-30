@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_EDIT_PLAN } from "../types/clip";
 import {
+  BACKDROP_PRESETS,
   buildCssVideoFilter,
   buildCssVideoTransform,
+  getBackdropPreset,
   resolveEffectiveEq,
 } from "./videoFilters";
 
@@ -31,5 +33,11 @@ describe("videoFilters", () => {
       rotate_deg: 90,
     });
     expect(t).toBe("scaleX(-1) rotate(90deg)");
+  });
+
+  it("exposes Screen Studio backdrop presets with fallback to none", () => {
+    expect(BACKDROP_PRESETS).toHaveLength(7);
+    expect(getBackdropPreset("ocean_slate").cssGradient).toContain("linear-gradient");
+    expect(getBackdropPreset(undefined).id).toBe("none");
   });
 });

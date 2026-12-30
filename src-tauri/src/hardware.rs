@@ -104,6 +104,159 @@ except Exception:
         .unwrap_or(false)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WhisperModelInfo {
+    pub id: String,
+    pub label: String,
+    pub approx_size_mb: u64,
+    pub tier_hint: String,
+    pub downloaded: bool,
+    pub disk_size_mb: Option<u64>,
+}
+
+const WHISPER_MODEL_CATALOG: [(&str, &str, u64, &str); 5] = [
+    ("tiny", "tiny", 75, "Low-End"),
+    ("base", "base", 145, "Low-End"),
+    ("small", "small", 480, "Balanced"),
+    ("medium", "medium", 1500, "High"),
+    ("large-v3-turbo", "large-v3-turbo", 1600, "Best"),
+];
+
+pub fn is_allowed_whisper_model(model_id: &str) -> bool {
+    WHISPER_MODEL_CATALOG.iter().any(|(id, _, _, _)| *id == model_id)
+}
+
+fn huggingface_hub_dir() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
+    Some(
+        std::path::PathBuf::from(home)
+            .join(".cache")
+            .join("huggingface")
+            .join("hub"),
+    )
+}
+
+fn dir_size_bytes(path: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            } else if meta.is_dir() {
+                total = total.saturating_add(dir_size_bytes(&p));
+            }
+        }
+    }
+    total
+}
+
+fn dir_matches_model(dir_name: &str, model_id: &str) -> bool {
+    let lower = dir_name.to_ascii_lowercase();
+    if !lower.starts_with("models--") || !lower.contains("whisper") {
+        return false;
+    }
+    if model_id == "large-v3-turbo" {
+        return lower.contains("large-v3-turbo") || lower.contains("turbo");
+    }
+    let needle = format!("-{}", model_id);
+    lower.ends_with(&needle)
+        || lower.contains(&format!("{}-", needle))
+        || lower.contains(&format!("--{}", model_id))
+}
+
+fn find_cached_model_dirs(model_id: &str) -> Vec<std::path::PathBuf> {
+    let Some(hub_dir) = huggingface_hub_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&hub_dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if !p.is_dir() {
+                return None;
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            if dir_matches_model(&name, model_id) {
+                Some(p)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+pub fn list_whisper_models_info() -> Vec<WhisperModelInfo> {
+    WHISPER_MODEL_CATALOG
+        .iter()
+        .map(|(id, label, approx, hint)| {
+            let dirs = find_cached_model_dirs(id);
+            let total_bytes: u64 = dirs.iter().map(|d| dir_size_bytes(d)).sum();
+            let downloaded = !dirs.is_empty();
+            WhisperModelInfo {
+                id: (*id).to_string(),
+                label: (*label).to_string(),
+                approx_size_mb: *approx,
+                tier_hint: (*hint).to_string(),
+                downloaded,
+                disk_size_mb: if downloaded {
+                    Some((total_bytes / (1024 * 1024)).max(1))
+                } else {
+                    None
+                },
+            }
+        })
+        .collect()
+}
+
+pub fn download_whisper_model_blocking(model_id: &str) -> Result<String, String> {
+    if !is_allowed_whisper_model(model_id) {
+        return Err(format!("Unsupported Whisper model: {}", model_id));
+    }
+    let script = format!(
+        "from faster_whisper import download_model; print(download_model({:?}))",
+        model_id
+    );
+    let out = command_hidden("python")
+        .args(["-c", &script])
+        .output()
+        .map_err(|e| format!("Failed to invoke python for Whisper model download: {}", e))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("Model download failed: {}", stderr.trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+pub fn delete_whisper_model_files(model_id: &str) -> Result<u64, String> {
+    if !is_allowed_whisper_model(model_id) {
+        return Err(format!("Unsupported Whisper model: {}", model_id));
+    }
+    let Some(hub_dir) = huggingface_hub_dir() else {
+        return Ok(0);
+    };
+    let canon_hub = std::fs::canonicalize(&hub_dir).unwrap_or(hub_dir);
+    let mut reclaimed = 0u64;
+    for dir in find_cached_model_dirs(model_id) {
+        let Ok(canon_dir) = std::fs::canonicalize(&dir) else {
+            continue;
+        };
+        if !canon_dir.starts_with(&canon_hub) || canon_dir == canon_hub {
+            continue;
+        }
+        reclaimed = reclaimed.saturating_add(dir_size_bytes(&canon_dir));
+        std::fs::remove_dir_all(&canon_dir)
+            .map_err(|e| format!("Failed to delete model cache {}: {}", canon_dir.display(), e))?;
+    }
+    Ok(reclaimed)
+}
+
 pub fn detect_cached_whisper_models() -> Vec<String> {
     let mut found = Vec::new();
     let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else {
@@ -463,5 +616,15 @@ mod tests {
         assert_eq!(cfg.whisper_model, "tiny");
         assert_eq!(cfg.whisper_device, "cpu");
         assert!(cfg.reduced_effects);
+    }
+
+    #[test]
+    fn whisper_model_manager_validates_allowlist() {
+        let models = list_whisper_models_info();
+        assert_eq!(models.len(), 5);
+        assert!(models.iter().any(|m| m.id == "tiny"));
+        assert!(models.iter().any(|m| m.id == "large-v3-turbo"));
+        assert!(download_whisper_model_blocking("../evil").is_err());
+        assert!(delete_whisper_model_files("not-a-model").is_err());
     }
 }

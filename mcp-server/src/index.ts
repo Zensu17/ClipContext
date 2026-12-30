@@ -286,6 +286,19 @@ server.tool(
         }),
       )
       .optional(),
+    backdrop_preset: z
+      .enum([
+        "none",
+        "sunset_amber",
+        "ocean_slate",
+        "midnight_carbon",
+        "emerald_mint",
+        "violet_aurora",
+        "warm_paper",
+      ])
+      .optional(),
+    backdrop_padding: z.number().int().min(0).max(20).optional(),
+    backdrop_radius: z.number().int().min(0).max(32).optional(),
   },
   async ({ clip_id, ...patch }) => {
     try {

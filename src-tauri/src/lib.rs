@@ -16,8 +16,10 @@ use ffmpeg::{
     stop_recording as finish_recording, target_dimensions, FfmpegStatus, RecordingSession,
 };
 use hardware::{
-    detect_cached_whisper_models, detect_hardware_profile, resolve_runtime_config,
+    delete_whisper_model_files, detect_cached_whisper_models, detect_hardware_profile,
+    download_whisper_model_blocking, list_whisper_models_info, resolve_runtime_config,
     EffectiveRuntimeConfig, HardwareProfile, PerformanceConfigBundle, PerformanceSettings,
+    WhisperModelInfo,
 };
 use paths::AppPaths;
 use serde::{Deserialize, Serialize};
@@ -54,6 +56,13 @@ pub struct SubtitleExportProgressEvent {
     pub format: String,
     pub stage: String,
     pub output_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WhisperModelProgressEvent {
+    pub model_id: String,
+    pub stage: String,
+    pub message: String,
 }
 
 pub struct AppState {
@@ -143,6 +152,67 @@ async fn save_performance_settings(
 ) -> Result<PerformanceConfigBundle, String> {
     state.db.save_performance_settings(&settings)?;
     resolve_effective_config(&state).await
+}
+
+#[tauri::command]
+fn list_whisper_models() -> Result<Vec<WhisperModelInfo>, String> {
+    Ok(list_whisper_models_info())
+}
+
+#[tauri::command]
+async fn download_whisper_model(
+    model_id: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<WhisperModelInfo>, String> {
+    let _ = app.emit(
+        "whisper-model-progress",
+        WhisperModelProgressEvent {
+            model_id: model_id.clone(),
+            stage: "downloading".to_string(),
+            message: format!("Downloading {} model...", model_id),
+        },
+    );
+    let mid = model_id.clone();
+    tauri::async_runtime::spawn_blocking(move || download_whisper_model_blocking(&mid))
+        .await
+        .map_err(|e| format!("Whisper download task failed: {}", e))??;
+
+    let cached = detect_cached_whisper_models();
+    if let Ok(mut guard) = state.hardware.lock() {
+        if let Some(hw) = guard.as_mut() {
+            hw.cached_whisper_models = cached;
+            let _ = state.db.save_cached_hardware_profile(hw);
+        }
+    }
+    let _ = app.emit(
+        "whisper-model-progress",
+        WhisperModelProgressEvent {
+            model_id: model_id.clone(),
+            stage: "done".to_string(),
+            message: format!("{} is ready.", model_id),
+        },
+    );
+    Ok(list_whisper_models_info())
+}
+
+#[tauri::command]
+async fn delete_whisper_model(
+    model_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<WhisperModelInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || delete_whisper_model_files(&model_id))
+        .await
+        .map_err(|e| format!("Whisper delete task failed: {}", e))??;
+
+    let cached = detect_cached_whisper_models();
+    if let Ok(mut guard) = state.hardware.lock() {
+        if let Some(hw) = guard.as_mut() {
+            hw.cached_whisper_models = cached;
+            let _ = state.db.save_cached_hardware_profile(hw);
+        }
+    }
+    Ok(list_whisper_models_info())
 }
 
 #[tauri::command]
@@ -1000,6 +1070,9 @@ pub fn run() {
             get_environment_status,
             get_performance_config,
             save_performance_settings,
+            list_whisper_models,
+            download_whisper_model,
+            delete_whisper_model,
             get_recording_status,
             list_clips,
             get_clip,

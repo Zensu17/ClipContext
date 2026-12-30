@@ -748,6 +748,57 @@ where
         v_label = "[veq]".to_string();
     }
 
+    // Screen Studio backdrop (static gradient PPM + optional rounded-corner PGM mask).
+    let mut temp_assets: Vec<std::path::PathBuf> = Vec::new();
+    let mut extra_inputs: Vec<(std::path::PathBuf, bool)> = Vec::new();
+    if let Some((c0, c1)) = backdrop_colors(&edits.backdrop_preset) {
+        let pad_frac = (edits.backdrop_padding.clamp(0, 20) as f64) / 100.0;
+        let inner_w = (((target_w as f64 * (1.0 - 2.0 * pad_frac)).round() as u32).max(64)) & !1;
+        let inner_h = (((target_h as f64 * (1.0 - 2.0 * pad_frac)).round() as u32).max(64)) & !1;
+        let inner_x = (target_w.saturating_sub(inner_w)) / 2;
+        let inner_y = (target_h.saturating_sub(inner_h)) / 2;
+        let temp_dir = output_path
+            .parent()
+            .filter(|p| p.exists())
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(std::env::temp_dir);
+        let bg_path = temp_dir.join(format!("clipctx_bg_{}.ppm", uuid::Uuid::new_v4()));
+        write_backdrop_ppm(
+            &bg_path,
+            target_w,
+            target_h,
+            c0,
+            c1,
+            inner_x,
+            inner_y,
+            inner_w,
+            inner_h,
+        )?;
+        extra_inputs.push((bg_path.clone(), true));
+        temp_assets.push(bg_path);
+
+        graph_parts.push(format!("[1:v]scale={target_w}:{target_h}[vbgcanvas]"));
+        if edits.backdrop_radius > 0 {
+            let scaled_radius = ((edits.backdrop_radius.min(32) as f64)
+                * (target_h as f64 / 720.0))
+                .round() as u32;
+            let mask_path = temp_dir.join(format!("clipctx_mask_{}.pgm", uuid::Uuid::new_v4()));
+            write_rounded_mask_pgm(&mask_path, inner_w, inner_h, scaled_radius)?;
+            extra_inputs.push((mask_path.clone(), true));
+            temp_assets.push(mask_path);
+
+            graph_parts.push(format!(
+                "{v_label}scale={inner_w}:{inner_h},format=rgba[vfga];[2:v]format=gray[vmask];[vfga][vmask]alphamerge=shortest=1[vround];[vbgcanvas][vround]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p[vstudio]"
+            ));
+        } else {
+            graph_parts.push(format!(
+                "{v_label}scale={inner_w}:{inner_h}[vfg];[vbgcanvas][vfg]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p[vstudio]"
+            ));
+        }
+        v_label = "[vstudio]".to_string();
+    }
+    let _temp_guard = TempAssetGuard(temp_assets);
+
     // Brand watermark (drawtext).
     let wm_raw = edits.watermark_text.trim();
     if !wm_raw.is_empty() {
@@ -844,8 +895,14 @@ where
     let mut cmd = command_hidden("ffmpeg");
     cmd.args(["-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats"])
         .arg("-i")
-        .arg(input_path)
-        .args(["-filter_complex", &filter_complex])
+        .arg(input_path);
+    for (asset_path, loop_img) in &extra_inputs {
+        if *loop_img {
+            cmd.args(["-loop", "1", "-framerate", "1"]);
+        }
+        cmd.arg("-i").arg(asset_path);
+    }
+    cmd.args(["-filter_complex", &filter_complex])
         .args(["-map", &v_label]);
 
     if let Some(a_out) = a_label {
@@ -956,6 +1013,124 @@ where
         return Err(format!("FFmpeg edited export failed: {}", stderr_text.trim()));
     }
     Ok(())
+}
+
+struct TempAssetGuard(Vec<std::path::PathBuf>);
+
+impl Drop for TempAssetGuard {
+    fn drop(&mut self) {
+        for p in &self.0 {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+fn backdrop_colors(preset: &str) -> Option<([u8; 3], [u8; 3])> {
+    match preset {
+        "sunset_amber" => Some(([249, 115, 22], [190, 18, 60])),
+        "ocean_slate" => Some(([14, 165, 233], [30, 58, 138])),
+        "midnight_carbon" => Some(([51, 65, 85], [9, 13, 22])),
+        "emerald_mint" => Some(([16, 185, 129], [15, 118, 110])),
+        "violet_aurora" => Some(([139, 92, 246], [236, 72, 153])),
+        "warm_paper" => Some(([254, 243, 199], [203, 213, 225])),
+        _ => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_backdrop_ppm(
+    path: &Path,
+    target_w: u32,
+    target_h: u32,
+    c0: [u8; 3],
+    c1: [u8; 3],
+    inner_x: u32,
+    inner_y: u32,
+    inner_w: u32,
+    inner_h: u32,
+) -> Result<(), String> {
+    // Generate at half-res (capped) for <2ms creation; FFmpeg scales cleanly to target size.
+    let w = (target_w / 2).clamp(64, 960);
+    let h = (target_h / 2).clamp(64, 960);
+    let sx = w as f32 / target_w.max(1) as f32;
+    let sy = h as f32 / target_h.max(1) as f32;
+    let fx0 = inner_x as f32 * sx;
+    let fy0 = (inner_y as f32 * sy) + (h as f32 * 0.015);
+    let fx1 = fx0 + inner_w as f32 * sx;
+    let fy1 = fy0 + inner_h as f32 * sy;
+    let feather = (w.min(h) as f32 * 0.04).max(6.0);
+
+    let mut data = Vec::with_capacity((w * h * 3) as usize + 32);
+    data.extend_from_slice(format!("P6\n{} {}\n255\n", w, h).as_bytes());
+
+    let denom = ((w + h).max(2) - 2) as f32;
+    for y in 0..h {
+        for x in 0..w {
+            let t = ((x + y) as f32 / denom).clamp(0.0, 1.0);
+            let mut r = c0[0] as f32 + (c1[0] as f32 - c0[0] as f32) * t;
+            let mut g = c0[1] as f32 + (c1[1] as f32 - c0[1] as f32) * t;
+            let mut b = c0[2] as f32 + (c1[2] as f32 - c0[2] as f32) * t;
+
+            let dx = (fx0 - x as f32).max(0.0).max(x as f32 - fx1);
+            let dy = (fy0 - y as f32).max(0.0).max(y as f32 - fy1);
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist < feather {
+                let shadow = (1.0 - dist / feather) * 0.42;
+                let mul = 1.0 - shadow;
+                r *= mul;
+                g *= mul;
+                b *= mul;
+            }
+
+            data.push(r.round().clamp(0.0, 255.0) as u8);
+            data.push(g.round().clamp(0.0, 255.0) as u8);
+            data.push(b.round().clamp(0.0, 255.0) as u8);
+        }
+    }
+
+    std::fs::write(path, data).map_err(|e| format!("Failed to write backdrop PPM: {}", e))
+}
+
+fn write_rounded_mask_pgm(path: &Path, w: u32, h: u32, radius: u32) -> Result<(), String> {
+    let r = radius.min(w / 2).min(h / 2) as f32;
+    let mut data = Vec::with_capacity((w * h) as usize + 32);
+    data.extend_from_slice(format!("P5\n{} {}\n255\n", w, h).as_bytes());
+
+    let wf = w as f32;
+    let hf = h as f32;
+    for y in 0..h {
+        let yf = y as f32 + 0.5;
+        let cy = if yf < r {
+            r - yf
+        } else if yf > hf - r {
+            yf - (hf - r)
+        } else {
+            0.0
+        };
+        for x in 0..w {
+            if cy <= 0.0 {
+                data.push(255);
+                continue;
+            }
+            let xf = x as f32 + 0.5;
+            let cx = if xf < r {
+                r - xf
+            } else if xf > wf - r {
+                xf - (wf - r)
+            } else {
+                0.0
+            };
+            if cx <= 0.0 {
+                data.push(255);
+            } else {
+                let dist = (cx * cx + cy * cy).sqrt();
+                let alpha = (r + 0.5 - dist).clamp(0.0, 1.0);
+                data.push((alpha * 255.0).round() as u8);
+            }
+        }
+    }
+
+    std::fs::write(path, data).map_err(|e| format!("Failed to write rounded mask PGM: {}", e))
 }
 
 pub fn generate_thumbnail(video_path: &Path, thumb_path: &Path, duration_ms: i64) -> Result<(), String> {
@@ -1416,6 +1591,9 @@ mod tests {
             audio_gain_db: 3.0,
             mute_audio: false,
             markers: Vec::new(),
+            backdrop_preset: "ocean_slate".to_string(),
+            backdrop_padding: 8,
+            backdrop_radius: 16,
         };
         export_clip_with_edits(
             &src_mp4,

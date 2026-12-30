@@ -27,7 +27,11 @@ import {
   resolveSegmentWords,
   splitBalancedWordLines,
 } from "../lib/subtitlePresets";
-import { buildCssVideoFilter, buildCssVideoTransform } from "../lib/videoFilters";
+import {
+  buildCssVideoFilter,
+  buildCssVideoTransform,
+  getBackdropPreset,
+} from "../lib/videoFilters";
 import { useEditorStore } from "../store/useEditorStore";
 import { StudioSlider } from "./StudioControls";
 import type {
@@ -759,6 +763,54 @@ export function VideoStage({
           ? "bottom-2.5 right-2.5"
           : "top-2.5 right-2.5";
 
+  const backdropMeta = getBackdropPreset(edits.backdrop_preset);
+  const hasBackdrop = backdropMeta.id !== "none";
+  const backdropPadPct = Math.max(0, Math.min(20, edits.backdrop_padding ?? 8));
+  const backdropRadiusPx = Math.max(0, Math.min(32, edits.backdrop_radius ?? 16));
+
+  const mediaElement = isVirtualDemo ? (
+    <DemoStageCanvas
+      style={{
+        filter: cssFilter !== "none" ? cssFilter : undefined,
+        transform: cssTransform !== "none" ? cssTransform : undefined,
+      }}
+    />
+  ) : videoUrl ? (
+    <video
+      ref={videoRef}
+      src={videoUrl}
+      playsInline
+      tabIndex={-1}
+      preload="metadata"
+      className={`h-full w-full ${videoFitClass}`}
+      style={{
+        filter: cssFilter !== "none" ? cssFilter : undefined,
+        transform: cssTransform !== "none" ? cssTransform : undefined,
+      }}
+      width={1280}
+      height={720}
+      onPlay={() => setIsPlaying(true)}
+      onPause={(e) => {
+        setIsPlaying(false);
+        setPlayheadMs(Math.round(e.currentTarget.currentTime * 1000));
+      }}
+      onEnded={(e) => {
+        setIsPlaying(false);
+        setPlayheadMs(Math.round(e.currentTarget.currentTime * 1000));
+      }}
+      onSeeked={(e) => {
+        setPlayheadMs(Math.round(e.currentTarget.currentTime * 1000));
+      }}
+    />
+  ) : (
+    <div
+      className="flex h-full w-full items-center justify-center p-4 text-center text-sm"
+      style={{ color: "var(--text-secondary)" }}
+    >
+      {t("stage.desktopOnlyPlayback")}
+    </div>
+  );
+
   return (
     <div ref={outerRef} data-tour="stage" className="studio-card flex shrink-0 flex-col overflow-hidden">
       <div
@@ -811,50 +863,23 @@ export function VideoStage({
           style={{
             ...aspectClassStyle,
             backgroundColor: "#060606",
+            background: hasBackdrop ? backdropMeta.cssGradient : "#060606",
+            padding: hasBackdrop ? `${backdropPadPct}%` : 0,
             borderColor: drawingBlur ? "var(--accent)" : "rgba(255,255,255,0.08)",
           }}
         >
-          {isVirtualDemo ? (
-            <DemoStageCanvas
-              style={{
-                filter: cssFilter !== "none" ? cssFilter : undefined,
-                transform: cssTransform !== "none" ? cssTransform : undefined,
-              }}
-            />
-          ) : videoUrl ? (
-            <video
-              ref={videoRef}
-              src={videoUrl}
-              playsInline
-              tabIndex={-1}
-              preload="metadata"
-              className={`h-full w-full ${videoFitClass}`}
-              style={{
-                filter: cssFilter !== "none" ? cssFilter : undefined,
-                transform: cssTransform !== "none" ? cssTransform : undefined,
-              }}
-              width={1280}
-              height={720}
-              onPlay={() => setIsPlaying(true)}
-              onPause={(e) => {
-                setIsPlaying(false);
-                setPlayheadMs(Math.round(e.currentTarget.currentTime * 1000));
-              }}
-              onEnded={(e) => {
-                setIsPlaying(false);
-                setPlayheadMs(Math.round(e.currentTarget.currentTime * 1000));
-              }}
-              onSeeked={(e) => {
-                setPlayheadMs(Math.round(e.currentTarget.currentTime * 1000));
-              }}
-            />
-          ) : (
+          {hasBackdrop ? (
             <div
-              className="flex h-full w-full items-center justify-center p-4 text-center text-sm"
-              style={{ color: "var(--text-secondary)" }}
+              className="relative h-full w-full overflow-hidden"
+              style={{
+                borderRadius: `${backdropRadiusPx}px`,
+                boxShadow: "0 18px 42px rgba(0, 0, 0, 0.48)",
+              }}
             >
-              {t("stage.desktopOnlyPlayback")}
+              {mediaElement}
             </div>
+          ) : (
+            mediaElement
           )}
 
           {wmText && (

@@ -8,6 +8,7 @@ import {
   LocateFixed,
   Plus,
   Replace,
+  RotateCcw,
   Save,
   Scissors,
   Sparkles,
@@ -21,6 +22,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { buildAiPolishPrompt, parseAiPolishJson } from "../lib/aiPolish";
 import { formatDuration, formatTimestamp, parseTimestampInput } from "../lib/format";
+import { isRangeCut } from "../lib/playback";
 import {
   buildChaptersText,
   GLOSSARY_PRESETS,
@@ -97,6 +99,19 @@ export function TranscriptPane({
 
   const [followPlayhead, setFollowPlayhead] = useState(true);
   const [page, setPage] = useState(0);
+  const keepRanges = useEditorStore((s) => s.edits.keep_ranges);
+  const cutRange = useEditorStore((s) => s.cutRange);
+  const restoreRange = useEditorStore((s) => s.restoreRange);
+  const resetCuts = useEditorStore((s) => s.resetCuts);
+
+  const cutCount = rows.reduce((acc, row) => {
+    const s = parseTimestampInput(row.start);
+    const e = parseTimestampInput(row.end);
+    if (s !== null && e !== null && isRangeCut(s, e, keepRanges)) {
+      return acc + 1;
+    }
+    return acc;
+  }, 0);
 
   useEffect(() => {
     setRows(
@@ -702,10 +717,36 @@ export function TranscriptPane({
 
       <section aria-label="Caption segments" className="studio-card p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <p className="font-mono-readout text-xs" style={{ color: "var(--text-secondary)" }}>
-            {rows.length} caption{rows.length === 1 ? "" : "s"}
-            {totalPages > 1 ? ` · page ${safePage + 1}/${totalPages}` : ""}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="font-mono-readout text-xs" style={{ color: "var(--text-secondary)" }}>
+              {rows.length} caption{rows.length === 1 ? "" : "s"}
+              {totalPages > 1 ? ` · page ${safePage + 1}/${totalPages}` : ""}
+            </p>
+            {cutCount > 0 && (
+              <>
+                <span
+                  className="rounded-full border px-2 py-0.5 text-[10px] font-medium"
+                  style={{
+                    borderColor: "rgba(245, 158, 11, 0.45)",
+                    backgroundColor: "rgba(245, 158, 11, 0.12)",
+                    color: "#f59e0b",
+                  }}
+                >
+                  {cutCount} cut
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetCuts(clip.duration_ms);
+                    toast.success("All cuts restored.");
+                  }}
+                  className="control-surface min-h-[26px] px-2 text-[11px] font-medium"
+                >
+                  Restore All
+                </button>
+              </>
+            )}
+          </div>
 
           <div className="flex items-center gap-2">
             <button
@@ -755,12 +796,24 @@ export function TranscriptPane({
             {visibleRows.map((row, localIdx) => {
               const idx = safePage * PAGE_SIZE + localIdx;
               const isActive = idx === activeRowIndex;
+              const segStartMs = parseTimestampInput(row.start);
+              const segEndMs = parseTimestampInput(row.end);
+              const rowIsCut =
+                segStartMs !== null &&
+                segEndMs !== null &&
+                isRangeCut(segStartMs, segEndMs, keepRanges);
               return (
                 <div
                   key={idx}
-                  className="grid grid-cols-1 gap-2 rounded-[7px] border p-2 sm:grid-cols-[84px_84px_1fr_auto] sm:items-center"
+                  className={`grid grid-cols-1 gap-2 rounded-[7px] border p-2 transition-opacity sm:grid-cols-[84px_84px_1fr_auto] sm:items-center ${
+                    rowIsCut ? "opacity-60" : ""
+                  }`}
                   style={{
-                    borderColor: isActive ? "var(--accent)" : "var(--border-subtle)",
+                    borderColor: isActive
+                      ? "var(--accent)"
+                      : rowIsCut
+                        ? "rgba(245, 158, 11, 0.4)"
+                        : "var(--border-subtle)",
                     backgroundColor: isActive ? "var(--accent-soft)" : "transparent",
                   }}
                 >
@@ -788,29 +841,77 @@ export function TranscriptPane({
                     className="field-input font-mono-readout min-h-[34px] w-full px-2 text-xs"
                   />
 
-                  <input
-                    aria-label={`Segment ${idx + 1} text`}
-                    type="text"
-                    value={row.text}
-                    onChange={(e) =>
-                      setRows((prev) =>
-                        prev.map((item, i) => (i === idx ? { ...item, text: e.target.value } : item)),
-                      )
-                    }
-                    placeholder="Caption text..."
-                    className="field-input min-h-[34px] w-full px-2.5 text-sm"
-                  />
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <input
+                      aria-label={`Segment ${idx + 1} text`}
+                      type="text"
+                      value={row.text}
+                      onChange={(e) =>
+                        setRows((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, text: e.target.value } : item)),
+                        )
+                      }
+                      placeholder="Caption text..."
+                      className={`field-input min-h-[34px] w-full px-2.5 text-sm ${
+                        rowIsCut ? "line-through" : ""
+                      }`}
+                    />
+                    {rowIsCut && (
+                      <span
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                        style={{
+                          backgroundColor: "rgba(245, 158, 11, 0.16)",
+                          color: "#f59e0b",
+                        }}
+                      >
+                        Cut
+                      </span>
+                    )}
+                  </div>
 
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
-                        const ms = parseTimestampInput(row.start);
-                        if (ms !== null) onSeek(ms / 1000);
+                        if (segStartMs !== null) onSeek(segStartMs / 1000);
                       }}
                       className="control-surface min-h-[34px] px-2.5 text-xs"
                     >
                       Seek
+                    </button>
+                    <button
+                      type="button"
+                      disabled={segStartMs === null || segEndMs === null || segEndMs <= segStartMs}
+                      onClick={() => {
+                        if (segStartMs === null || segEndMs === null) return;
+                        if (rowIsCut) {
+                          restoreRange(segStartMs, segEndMs);
+                          toast.success("Restored segment to video.");
+                        } else if (cutRange(segStartMs, segEndMs, clip.duration_ms)) {
+                          toast.info("Cut segment from video timeline.");
+                        } else {
+                          toast.info("Cannot cut the last remaining part of the video.");
+                        }
+                      }}
+                      title={
+                        rowIsCut
+                          ? "Restore this segment in video"
+                          : "Cut this segment from video"
+                      }
+                      aria-label={
+                        rowIsCut
+                          ? `Restore segment ${idx + 1} in video`
+                          : `Cut segment ${idx + 1} from video`
+                      }
+                      className={`flex min-h-[34px] w-[34px] items-center justify-center ${
+                        rowIsCut ? "btn-accent" : "control-surface"
+                      }`}
+                    >
+                      {rowIsCut ? (
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <Scissors className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
                     </button>
                     <button
                       type="button"

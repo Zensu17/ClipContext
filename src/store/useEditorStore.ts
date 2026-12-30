@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { cutTimeRange, restoreTimeRange } from "../lib/playback";
 import {
   DEFAULT_EDIT_PLAN,
   type BlurRegion,
@@ -34,6 +35,8 @@ interface EditorState {
 
   splitAt: (playheadMs: number, durationMs: number) => boolean;
   removeRange: (index: number) => boolean;
+  cutRange: (startMs: number, endMs: number, durationMs: number) => boolean;
+  restoreRange: (startMs: number, endMs: number) => boolean;
   resetCuts: (durationMs: number) => void;
   applyKeepRanges: (ranges: KeepRange[]) => void;
 
@@ -155,6 +158,22 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const { edits, commitEdits } = get();
     if (edits.keep_ranges.length <= 1) return false;
     const nextRanges = edits.keep_ranges.filter((_, i) => i !== index);
+    commitEdits({ ...edits, keep_ranges: nextRanges });
+    return true;
+  },
+
+  cutRange: (startMs, endMs, durationMs) => {
+    const { edits, commitEdits } = get();
+    const nextRanges = cutTimeRange(edits.keep_ranges, startMs, endMs, durationMs);
+    if (JSON.stringify(nextRanges) === JSON.stringify(edits.keep_ranges)) return false;
+    commitEdits({ ...edits, keep_ranges: nextRanges });
+    return true;
+  },
+
+  restoreRange: (startMs, endMs) => {
+    const { edits, commitEdits } = get();
+    const nextRanges = restoreTimeRange(edits.keep_ranges, startMs, endMs);
+    if (JSON.stringify(nextRanges) === JSON.stringify(edits.keep_ranges)) return false;
     commitEdits({ ...edits, keep_ranges: nextRanges });
     return true;
   },

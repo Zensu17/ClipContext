@@ -50,6 +50,16 @@ export interface ClipEditPlan {
   audio_gain_db?: number;
   mute_audio?: boolean;
   markers?: TimelineMarker[];
+  backdrop_preset?:
+    | "none"
+    | "sunset_amber"
+    | "ocean_slate"
+    | "midnight_carbon"
+    | "emerald_mint"
+    | "violet_aurora"
+    | "warm_paper";
+  backdrop_padding?: number;
+  backdrop_radius?: number;
 }
 
 export const DEFAULT_EDIT_PLAN: ClipEditPlan = {

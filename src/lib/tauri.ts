@@ -11,6 +11,7 @@ import type {
   RecordingStatus,
   SubtitleStyle,
   TranscriptSegment,
+  WhisperModelInfo,
 } from "../types/clip";
 
 export function isTauriRuntime(): boolean {
@@ -44,6 +45,18 @@ export async function savePerformanceSettings(
   settings: PerformanceSettings,
 ): Promise<PerformanceConfigBundle> {
   return invoke<PerformanceConfigBundle>("save_performance_settings", { settings });
+}
+
+export async function listWhisperModels(): Promise<WhisperModelInfo[]> {
+  return invoke<WhisperModelInfo[]>("list_whisper_models");
+}
+
+export async function downloadWhisperModel(modelId: string): Promise<WhisperModelInfo[]> {
+  return invoke<WhisperModelInfo[]>("download_whisper_model", { modelId });
+}
+
+export async function deleteWhisperModel(modelId: string): Promise<WhisperModelInfo[]> {
+  return invoke<WhisperModelInfo[]>("delete_whisper_model", { modelId });
 }
 
 export async function getRecordingStatus(): Promise<RecordingStatus> {
