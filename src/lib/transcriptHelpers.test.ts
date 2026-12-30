@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildChaptersText,
+  extractAutoGlossary,
   removeFillersFromSegments,
   STT_LANGUAGES,
   stripFillerWords,
@@ -39,5 +40,20 @@ describe("transcriptHelpers", () => {
     expect(out).toContain("00:00 Pembukaan demo aplikasi");
     expect(out).not.toContain("00:10");
     expect(out).toContain("00:50 Simulasi bencana");
+  });
+
+  it("extracts technical glossary terms automatically from title, tags, and notes", () => {
+    const out = extractAutoGlossary(
+      "CrisisSim Spring Boot API Demo",
+      "backend, PostgreSQL, demo",
+      "Explain JDBC, SonarQube and CI/CD pipeline for the demo",
+    );
+    expect(out).toContain("backend");
+    expect(out).toContain("PostgreSQL");
+    expect(out).toContain("CrisisSim");
+    expect(out).toContain("JDBC");
+    expect(out).toContain("CI/CD");
+    expect(out.toLowerCase()).not.toContain("demo");
+    expect(out.toLowerCase()).not.toContain("the");
   });
 });

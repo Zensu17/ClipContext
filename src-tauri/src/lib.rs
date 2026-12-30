@@ -11,9 +11,10 @@ use export::{
     format_srt_wrapped, format_vtt, remap_segments_for_edits, write_markdown_file, SubtitleStyle,
 };
 use ffmpeg::{
-    check_ffmpeg, detect_speech_keep_ranges, export_clip_with_edits, extract_waveform_peaks,
-    generate_thumbnail, list_audio_devices, probe_media, start_recording as spawn_recording,
-    stop_recording as finish_recording, target_dimensions, FfmpegStatus, RecordingSession,
+    check_ffmpeg, detect_speech_keep_ranges, export_clip_with_edits, extract_audio_mp3_bytes,
+    extract_waveform_peaks, generate_thumbnail, list_audio_devices, probe_media,
+    start_recording as spawn_recording, stop_recording as finish_recording, target_dimensions,
+    FfmpegStatus, RecordingSession,
 };
 use hardware::{
     delete_whisper_model_files, detect_cached_whisper_models, detect_hardware_profile,
@@ -21,12 +22,12 @@ use hardware::{
     EffectiveRuntimeConfig, HardwareProfile, PerformanceConfigBundle, PerformanceSettings,
     WhisperModelInfo,
 };
-use paths::AppPaths;
+use paths::{default_library_dir, is_library_configured, save_library_config, AppPaths};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use tauri::{AppHandle, Emitter, Manager, State};
 use transcribe::{detect_stt_engine, parse_srt, transcribe_clip_with_progress, SttEngineStatus};
 
@@ -67,10 +68,91 @@ pub struct WhisperModelProgressEvent {
 
 pub struct AppState {
     pub db: Database,
-    pub paths: AppPaths,
+    pub paths: RwLock<AppPaths>,
     pub active_recording: Mutex<Option<RecordingSession>>,
     pub hardware: Mutex<Option<HardwareProfile>>,
     pub active_export_cancel: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+impl AppState {
+    pub fn paths_snapshot(&self) -> AppPaths {
+        self.paths
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|e| e.into_inner().clone())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LibrarySetupStatus {
+    pub configured: bool,
+    pub current_dir: String,
+    pub default_dir: String,
+}
+
+#[tauri::command]
+fn get_library_setup_status(state: State<'_, AppState>) -> Result<LibrarySetupStatus, String> {
+    let paths = state.paths_snapshot();
+    let default_dir = default_library_dir()?;
+    Ok(LibrarySetupStatus {
+        configured: is_library_configured(),
+        current_dir: paths.root.to_string_lossy().to_string(),
+        default_dir: default_dir.to_string_lossy().to_string(),
+    })
+}
+
+#[tauri::command]
+fn set_library_directory(
+    new_dir: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LibrarySetupStatus, String> {
+    let trimmed = new_dir.trim();
+    if trimmed.is_empty() {
+        return Err("Library directory path cannot be empty.".to_string());
+    }
+    let next_paths = AppPaths::from_root(PathBuf::from(trimmed))?;
+    save_library_config(&next_paths.root)?;
+    state.db.reopen(&next_paths.db_path)?;
+    {
+        let mut guard = state
+            .paths
+            .write()
+            .map_err(|_| "Paths lock poisoned".to_string())?;
+        *guard = next_paths.clone();
+    }
+    if let Ok(mut hw_guard) = state.hardware.lock() {
+        *hw_guard = None;
+    }
+    let _ = app
+        .asset_protocol_scope()
+        .allow_directory(&next_paths.root, true);
+
+    let default_dir = default_library_dir()?;
+    Ok(LibrarySetupStatus {
+        configured: true,
+        current_dir: next_paths.root.to_string_lossy().to_string(),
+        default_dir: default_dir.to_string_lossy().to_string(),
+    })
+}
+
+#[tauri::command]
+async fn extract_clip_audio_for_ai(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<u8>, String> {
+    let clip = state
+        .db
+        .get_clip(&id)?
+        .ok_or_else(|| format!("Clip not found: {}", id))?;
+    let video_path = PathBuf::from(&clip.file_path);
+    if !video_path.exists() {
+        return Err(format!("Source video file missing: {}", clip.file_path));
+    }
+    let temp_dir = state.paths_snapshot().exports_dir;
+    tauri::async_runtime::spawn_blocking(move || extract_audio_mp3_bytes(&video_path, &temp_dir))
+        .await
+        .map_err(|e| format!("Audio extraction task failed: {}", e))?
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -220,8 +302,9 @@ async fn get_environment_status(
     force_refresh: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<EnvironmentStatus, String> {
-    let data_dir = state.paths.root.to_string_lossy().to_string();
-    let db_path = state.paths.db_path.to_string_lossy().to_string();
+    let paths = state.paths_snapshot();
+    let data_dir = paths.root.to_string_lossy().to_string();
+    let db_path = paths.db_path.to_string_lossy().to_string();
     let mut hardware = resolve_hardware_cached(&state, force_refresh.unwrap_or(false)).await?;
     hardware.cached_whisper_models = detect_cached_whisper_models();
     let settings = state.db.load_performance_settings()?;
@@ -313,7 +396,7 @@ async fn start_recording(
     } else {
         title.trim().to_string()
     };
-    let output_path = state.paths.clips_dir.join(format!("{}.mp4", clip_id));
+    let output_path = state.paths_snapshot().clips_dir.join(format!("{}.mp4", clip_id));
 
     let session = spawn_recording(
         clip_id.clone(),
@@ -348,7 +431,7 @@ async fn stop_recording(state: State<'_, AppState>) -> Result<ClipRecord, String
     let clip_id = session.clip_id.clone();
     let title = session.title.clone();
     let tags = session.tags.clone();
-    let thumbs_dir = state.paths.thumbs_dir.clone();
+    let thumbs_dir = state.paths_snapshot().thumbs_dir;
     let id_for_thumb = clip_id.clone();
 
     let (output_path, probe, thumb_opt) = tauri::async_runtime::spawn_blocking(move || {
@@ -385,7 +468,7 @@ async fn import_video(
         .unwrap_or("mp4")
         .to_lowercase();
     let clip_id = uuid::Uuid::new_v4().to_string();
-    let dest = state.paths.clips_dir.join(format!("{}.{}", clip_id, ext));
+    let dest = state.paths_snapshot().clips_dir.join(format!("{}.{}", clip_id, ext));
 
     let derived_title = title
         .map(|t| t.trim().to_string())
@@ -397,7 +480,7 @@ async fn import_video(
                 .to_string()
         });
 
-    let thumbs_dir = state.paths.thumbs_dir.clone();
+    let thumbs_dir = state.paths_snapshot().thumbs_dir;
     let id_for_thumb = clip_id.clone();
 
     let (dest, probe, thumb_opt) = tauri::async_runtime::spawn_blocking(move || {
@@ -446,7 +529,7 @@ fn insert_finalized_clip(
         file_size_bytes: probe.file_size_bytes,
     })?;
 
-    let md_path = write_markdown_file(&clip, &state.paths.markdown_dir)?;
+    let md_path = write_markdown_file(&clip, &state.paths_snapshot().markdown_dir)?;
     let md_str = md_path.to_string_lossy().to_string();
     state.db.set_markdown_path(&clip_id, &md_str)?;
     clip.markdown_path = Some(md_str);
@@ -469,7 +552,7 @@ fn update_clip_meta(
     let clip = state
         .db
         .update_clip_meta(&id, clean_title, notes.trim(), tags.trim())?;
-    let md_path = write_markdown_file(&clip, &state.paths.markdown_dir)?;
+    let md_path = write_markdown_file(&clip, &state.paths_snapshot().markdown_dir)?;
     let md_str = md_path.to_string_lossy().to_string();
     state.db.set_markdown_path(&id, &md_str)?;
     let mut updated = clip;
@@ -489,7 +572,7 @@ fn save_transcript(
         "none"
     };
     let mut clip = state.db.update_transcript(&id, &segments, status)?;
-    let md_path = write_markdown_file(&clip, &state.paths.markdown_dir)?;
+    let md_path = write_markdown_file(&clip, &state.paths_snapshot().markdown_dir)?;
     let md_str = md_path.to_string_lossy().to_string();
     state.db.set_markdown_path(&id, &md_str)?;
     clip.markdown_path = Some(md_str);
@@ -509,7 +592,7 @@ fn import_srt(
         return Err("No valid subtitle segments found in the selected .srt file.".to_string());
     }
     let mut clip = state.db.update_transcript(&id, &segments, "manual")?;
-    let md_path = write_markdown_file(&clip, &state.paths.markdown_dir)?;
+    let md_path = write_markdown_file(&clip, &state.paths_snapshot().markdown_dir)?;
     let md_str = md_path.to_string_lossy().to_string();
     state.db.set_markdown_path(&id, &md_str)?;
     clip.markdown_path = Some(md_str);
@@ -533,7 +616,7 @@ async fn transcribe_clip_local(
         return Err(format!("Source video file missing: {}", clip.file_path));
     }
 
-    let temp_dir = state.paths.exports_dir.clone();
+    let temp_dir = state.paths_snapshot().exports_dir;
     let total_ms = clip.duration_ms.max(0) as u64;
     let clip_id_for_event = id.clone();
     let config = resolve_effective_config(&state).await?.effective;
@@ -563,7 +646,7 @@ async fn transcribe_clip_local(
     .map_err(|e| format!("Transcription task failed: {}", e))??;
 
     let mut updated = state.db.update_transcript(&id, &segments, "ready")?;
-    let md_path = write_markdown_file(&updated, &state.paths.markdown_dir)?;
+    let md_path = write_markdown_file(&updated, &state.paths_snapshot().markdown_dir)?;
     let md_str = md_path.to_string_lossy().to_string();
     state.db.set_markdown_path(&id, &md_str)?;
     updated.markdown_path = Some(md_str);
@@ -593,7 +676,7 @@ fn auto_split_transcript(
         "manual"
     };
     let mut updated = state.db.update_transcript(&id, &chunked, status)?;
-    let md_path = write_markdown_file(&updated, &state.paths.markdown_dir)?;
+    let md_path = write_markdown_file(&updated, &state.paths_snapshot().markdown_dir)?;
     let md_str = md_path.to_string_lossy().to_string();
     state.db.set_markdown_path(&id, &md_str)?;
     updated.markdown_path = Some(md_str);
@@ -662,7 +745,7 @@ async fn export_subtitle_file(
             let slug = make_clip_slug(&clip.title);
             let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
             state
-                .paths
+                .paths_snapshot()
                 .exports_dir
                 .join(format!("{}-{}.{}", slug, stamp, ext))
         }
@@ -753,9 +836,10 @@ fn get_clip_subtitle_style(
     state: State<'_, AppState>,
 ) -> Result<Option<serde_json::Value>, String> {
     let filename = format!("{}.subtitle-style.json", id);
+    let paths = state.paths_snapshot();
     let candidates = [
-        state.paths.markdown_dir.join(&filename),
-        state.paths.clips_dir.join(&filename),
+        paths.markdown_dir.join(&filename),
+        paths.clips_dir.join(&filename),
     ];
     for candidate in candidates {
         if candidate.is_file() {
@@ -888,7 +972,7 @@ async fn export_video_clip(
     let slug = make_clip_slug(&clip.title);
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
     let output_path = state
-        .paths
+        .paths_snapshot()
         .exports_dir
         .join(format!("{}-{}.mp4", slug, stamp));
 
@@ -898,7 +982,7 @@ async fn export_video_clip(
         }
         let remapped = remap_segments_for_edits(&clip.transcript_segments, &plan.keep_ranges, speed);
         let ass_file = state
-            .paths
+            .paths_snapshot()
             .exports_dir
             .join(format!("temp_{}.ass", uuid::Uuid::new_v4()));
         let style = subtitle_style.unwrap_or_default();
@@ -1061,12 +1145,15 @@ pub fn run() {
         })
         .manage(AppState {
             db,
-            paths,
+            paths: RwLock::new(paths),
             active_recording: Mutex::new(None),
             hardware: Mutex::new(None),
             active_export_cancel: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
+            get_library_setup_status,
+            set_library_directory,
+            extract_clip_audio_for_ai,
             get_environment_status,
             get_performance_config,
             save_performance_settings,

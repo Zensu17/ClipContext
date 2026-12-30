@@ -480,6 +480,15 @@ export function VideoStage({
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [stageHeight, setStageHeight] = useState(360);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(document.fullscreenElement === outerRef.current);
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
 
   const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
   const [drawRect, setDrawRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
@@ -812,7 +821,13 @@ export function VideoStage({
   );
 
   return (
-    <div ref={outerRef} data-tour="stage" className="studio-card flex shrink-0 flex-col overflow-hidden">
+    <div
+      ref={outerRef}
+      data-tour="stage"
+      className={`studio-card flex flex-col overflow-hidden ${
+        isFullscreen ? "h-screen w-screen rounded-none border-0" : "shrink-0"
+      }`}
+    >
       <div
         className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
         style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-surface)" }}
@@ -853,7 +868,11 @@ export function VideoStage({
       </div>
 
       <div
-        className="flex h-[clamp(200px,36vh,360px)] w-full shrink-0 items-center justify-center overflow-hidden p-2 xl:h-[clamp(220px,38vh,380px)]"
+        className={`flex w-full items-center justify-center overflow-hidden ${
+          isFullscreen
+            ? "min-h-0 flex-1 p-3"
+            : "h-[clamp(200px,36vh,360px)] shrink-0 p-2 xl:h-[clamp(220px,38vh,380px)]"
+        }`}
         style={{ backgroundColor: "var(--bg-stage)" }}
       >
         <div

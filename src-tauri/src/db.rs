@@ -170,6 +170,16 @@ impl Database {
         Ok(db)
     }
 
+    pub fn reopen(&self, db_path: &Path) -> Result<(), String> {
+        let new_conn = Connection::open(db_path)
+            .map_err(|e| format!("Failed to open SQLite database {}: {}", db_path.display(), e))?;
+        {
+            let mut guard = self.conn.lock().map_err(|_| "Database lock poisoned".to_string())?;
+            *guard = new_conn;
+        }
+        self.init()
+    }
+
     #[cfg(test)]
     pub fn open_in_memory() -> Result<Self, String> {
         let conn = Connection::open_in_memory()

@@ -6,6 +6,7 @@ import type {
   ClipSummary,
   EnvironmentStatus,
   KeepRange,
+  LibrarySetupStatus,
   PerformanceConfigBundle,
   PerformanceSettings,
   RecordingStatus,
@@ -57,6 +58,26 @@ export async function downloadWhisperModel(modelId: string): Promise<WhisperMode
 
 export async function deleteWhisperModel(modelId: string): Promise<WhisperModelInfo[]> {
   return invoke<WhisperModelInfo[]>("delete_whisper_model", { modelId });
+}
+
+export async function getLibrarySetupStatus(): Promise<LibrarySetupStatus> {
+  return invoke<LibrarySetupStatus>("get_library_setup_status");
+}
+
+export async function setLibraryDirectory(newDir: string): Promise<LibrarySetupStatus> {
+  return invoke<LibrarySetupStatus>("set_library_directory", { newDir });
+}
+
+export async function pickDirectory(): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    directory: true,
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function extractClipAudioForAi(id: string): Promise<number[]> {
+  return invoke<number[]>("extract_clip_audio_for_ai", { id });
 }
 
 export async function getRecordingStatus(): Promise<RecordingStatus> {

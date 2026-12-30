@@ -9,6 +9,7 @@ import {
   Home,
   Keyboard,
   Scissors,
+  Sparkles,
   Subtitles,
   Trash2,
 } from "lucide-react";
@@ -16,6 +17,7 @@ import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { aiSummarizeClip, isAiConfigured, loadAiSettings } from "../lib/aiAssistant";
 import { formatDuration, formatFileSize } from "../lib/format";
 import { getClipWaveform, isTauriRuntime, resolveAssetUrl } from "../lib/tauri";
 import { getWebClipWaveform, WEB_DEMO_URL } from "../lib/webPlayground";
@@ -704,13 +706,36 @@ export function ClipWorkspace({
                     />
                   </div>
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <button
                       type="submit"
                       disabled={busy}
                       className="btn-accent min-h-[36px] px-4 text-xs font-semibold"
                     >
                       Save Metadata &amp; Notes
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || clip.transcript_segments.length === 0}
+                      onClick={() => {
+                        const cfg = loadAiSettings();
+                        if (!isAiConfigured(cfg)) {
+                          toast.info("Configure an AI provider in Settings → AI Assistant first.");
+                          return;
+                        }
+                        void aiSummarizeClip(title || clip.title, clip.transcript_segments, cfg)
+                          .then((res) => {
+                            setTitle(res.title);
+                            setTags(res.tags);
+                            setNotes(res.notes);
+                            toast.success("AI drafted title, tags, and summary notes. Click Save!");
+                          })
+                          .catch((err) => toast.error(String(err)));
+                      }}
+                      className="control-surface flex min-h-[36px] items-center gap-1.5 px-3 text-xs font-medium"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
+                      AI Auto-Fill Notes &amp; Tags
                     </button>
                   </div>
                 </form>

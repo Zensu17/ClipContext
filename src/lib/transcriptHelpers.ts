@@ -111,3 +111,59 @@ export function buildChaptersText(
   }
   return chapters.join("\n");
 }
+
+const GLOSSARY_STOPWORDS = new Set([
+  "the", "and", "for", "with", "this", "that", "from", "into", "your", "our",
+  "clip", "video", "demo", "recording", "screen", "test", "bug", "fix", "new",
+  "how", "why", "what", "when", "where", "dan", "yang", "untuk", "dengan", "ini",
+  "itu", "dari", "pada", "atau", "juga", "bisa", "akan", "dalam", "ada", "adalah",
+  "rekaman", "layar", "cara", "tutorial", "part", "session", "steps", "notes",
+]);
+
+/**
+ * Automatically extract domain/technical terms (acronyms, CamelCase, hyphenated
+ * or dotted tech names, tags, and proper nouns) so users do not need to type a
+ * manual glossary before transcribing.
+ */
+export function extractAutoGlossary(
+  title: string,
+  tags: string,
+  notes: string,
+  maxTerms = 24,
+): string {
+  const seen = new Set<string>();
+  const terms: string[] = [];
+
+  const pushTerm = (raw: string) => {
+    const clean = raw.trim().replace(/^[("'\[`]+|[)"'\]`,.;:!?]+$/g, "");
+    if (clean.length < 2 || clean.length > 32) return;
+    const key = clean.toLowerCase();
+    if (GLOSSARY_STOPWORDS.has(key) || seen.has(key)) return;
+    if (/^\d+$/.test(clean)) return;
+    seen.add(key);
+    terms.push(clean);
+  };
+
+  for (const tag of tags.split(",")) {
+    pushTerm(tag);
+  }
+
+  const combined = `${title} ${notes}`;
+  const tokens = combined.split(/\s+/);
+  for (const raw of tokens) {
+    const clean = raw.trim().replace(/^[("'\[`]+|[)"'\]`,.;:!?]+$/g, "");
+    if (clean.length < 2) continue;
+    const isAcronym = /^[A-Z][A-Z0-9_-]{1,}$/.test(clean);
+    const isCamelOrPascal = /[a-z][A-Z]/.test(clean);
+    const isTechPunct = /[a-zA-Z][./-][a-zA-Z]/.test(clean);
+    const isMixedDigits = /[a-zA-Z]+\d+[a-zA-Z0-9]*/.test(clean);
+    const isProperNoun = /^[A-Z][a-z]{2,}$/.test(clean);
+
+    if (isAcronym || isCamelOrPascal || isTechPunct || isMixedDigits || isProperNoun) {
+      pushTerm(clean);
+    }
+    if (terms.length >= maxTerms) break;
+  }
+
+  return terms.slice(0, maxTerms).join(", ");
+}

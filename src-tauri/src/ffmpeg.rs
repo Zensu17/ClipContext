@@ -381,6 +381,34 @@ pub fn target_dimensions(
     }
 }
 
+pub fn extract_audio_mp3_bytes(video_path: &Path, temp_dir: &Path) -> Result<Vec<u8>, String> {
+    std::fs::create_dir_all(temp_dir)
+        .map_err(|e| format!("Failed to create temp directory: {}", e))?;
+    let temp_mp3 = temp_dir.join(format!("clipctx_ai_{}.mp3", uuid::Uuid::new_v4()));
+    let _guard = TempAssetGuard(vec![temp_mp3.clone()]);
+
+    let out = command_hidden("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(video_path)
+        .args(["-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", "-y"])
+        .arg(&temp_mp3)
+        .output()
+        .map_err(|e| format!("Failed to run FFmpeg audio extraction: {}", e))?;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("Audio extraction failed: {}", stderr.trim()));
+    }
+
+    let meta = std::fs::metadata(&temp_mp3)
+        .map_err(|e| format!("Failed to stat extracted audio: {}", e))?;
+    if meta.len() > 24 * 1024 * 1024 {
+        return Err("Extracted audio exceeds the 24 MB cloud transcription limit.".to_string());
+    }
+
+    std::fs::read(&temp_mp3).map_err(|e| format!("Failed to read extracted audio: {}", e))
+}
+
 pub fn extract_waveform_peaks(video_path: &Path, num_bins: usize) -> Result<Vec<f32>, String> {
     let bins = num_bins.clamp(40, 800);
     let out = command_hidden("ffmpeg")

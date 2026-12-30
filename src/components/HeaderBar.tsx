@@ -1,7 +1,7 @@
 import {
+  BookOpen,
   FolderUp,
   HelpCircle,
-  Home,
   Menu,
   Moon,
   PanelLeftClose,
@@ -39,6 +39,7 @@ interface HeaderBarProps {
   onOpenEnvironment: () => void;
   onOpenCommand: () => void;
   onStartTour: () => void;
+  onOpenGuide?: () => void;
 }
 
 export function HeaderBar({
@@ -61,6 +62,7 @@ export function HeaderBar({
   onOpenEnvironment,
   onOpenCommand,
   onStartTour,
+  onOpenGuide,
 }: HeaderBarProps) {
   const { t, i18n } = useTranslation();
   const isId = i18n.language.startsWith("id");
@@ -111,24 +113,15 @@ export function HeaderBar({
           <button
             type="button"
             onClick={onGoHome}
-            className="flex items-center gap-2 rounded-[7px] px-1.5 py-1 transition-colors hover:bg-[var(--bg-elevated)]"
+            aria-current={isHome ? "page" : undefined}
+            className="flex items-center gap-2 rounded-[7px] border px-2 py-1 transition-colors hover:bg-[var(--bg-elevated)]"
+            style={{
+              borderColor: isHome ? "var(--accent)" : "transparent",
+              backgroundColor: isHome ? "var(--accent-soft)" : "transparent",
+            }}
           >
             <BrandMark />
             <h1 className="text-base font-semibold tracking-tight">{t("app.title")}</h1>
-          </button>
-        </UiTooltip>
-
-        <UiTooltip label={t("header.homeTooltip")}>
-          <button
-            type="button"
-            onClick={onGoHome}
-            aria-current={isHome ? "page" : undefined}
-            className={`hidden min-h-[32px] items-center gap-1.5 px-2.5 text-xs font-medium sm:flex ${
-              isHome ? "btn-accent" : "control-surface"
-            }`}
-          >
-            <Home className="h-3.5 w-3.5" aria-hidden="true" />
-            {t("header.home")}
           </button>
         </UiTooltip>
 
@@ -201,6 +194,19 @@ export function HeaderBar({
           </button>
         </UiTooltip>
 
+        {onOpenGuide && (
+          <UiTooltip label={isId ? "Panduan Fitur Lengkap" : "Full Feature Guide"}>
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
+            >
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden md:inline">{isId ? "Panduan Fitur" : "Guide"}</span>
+            </button>
+          </UiTooltip>
+        )}
+
         <UiTooltip label={t("header.tourTooltip")}>
           <button
             type="button"
@@ -208,7 +214,7 @@ export function HeaderBar({
             className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
           >
             <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">{t("header.tour")}</span>
+            <span className="hidden xl:inline">{t("header.tour")}</span>
           </button>
         </UiTooltip>
 
@@ -231,14 +237,16 @@ export function HeaderBar({
           </button>
         </UiTooltip>
 
-        <UiTooltip label={isId ? "Switch to English" : "Ganti ke Bahasa Indonesia"}>
-          <button
-            type="button"
-            onClick={() => setAppLanguage(isId ? "en" : "id")}
-            className="control-surface font-mono-readout flex min-h-[36px] items-center px-2.5 text-[11px] font-semibold"
+        <UiTooltip label={isId ? "Bahasa Aplikasi" : "Application Language"}>
+          <select
+            aria-label={isId ? "Pilih bahasa aplikasi" : "Select application language"}
+            value={isId ? "id" : "en"}
+            onChange={(e) => setAppLanguage(e.target.value === "id" ? "id" : "en")}
+            className="field-input min-h-[36px] cursor-pointer px-2 text-xs font-medium"
           >
-            {isId ? "ID" : "EN"}
-          </button>
+            <option value="en">EN · English</option>
+            <option value="id">ID · Indonesia</option>
+          </select>
         </UiTooltip>
 
         <UiTooltip label={theme === "dark" ? t("header.themeLight") : t("header.themeDark")}>

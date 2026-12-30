@@ -1,10 +1,14 @@
 import { listen } from "@tauri-apps/api/event";
 import {
   BookmarkPlus,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  Cloud,
   Copy,
   Eraser,
+  Languages,
   LocateFixed,
   Plus,
   Replace,
@@ -17,20 +21,30 @@ import {
   Wand2,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import {
+  aiPolishSegments,
+  aiTranscribeAudio,
+  aiTranslateSegments,
+  isAiConfigured,
+  loadAiSettings,
+  supportsCloudWhisper,
+} from "../lib/aiAssistant";
 import { buildAiPolishPrompt, parseAiPolishJson } from "../lib/aiPolish";
 import { formatDuration, formatTimestamp, parseTimestampInput } from "../lib/format";
 import { isRangeCut } from "../lib/playback";
 import {
   buildChaptersText,
+  extractAutoGlossary,
   GLOSSARY_PRESETS,
   removeFillersFromSegments,
   STT_LANGUAGES,
 } from "../lib/transcriptHelpers";
 import { useEditorStore } from "../store/useEditorStore";
-import { isTauriRuntime } from "../lib/tauri";
+import { extractClipAudioForAi, isTauriRuntime, resolveAssetUrl } from "../lib/tauri";
+import { FeatureHint } from "./FeatureHelp";
 import type {
   ClipRecord,
   SttEngineStatus,
@@ -96,6 +110,15 @@ export function TranscriptPane({
 
   const [aiPolishOpen, setAiPolishOpen] = useState(false);
   const [aiJsonInput, setAiJsonInput] = useState("");
+  const [aiBusy, setAiBusy] = useState(false);
+  const [translateTarget, setTranslateTarget] = useState("English");
+  const [advancedContextOpen, setAdvancedContextOpen] = useState(false);
+
+  const autoGlossary = useMemo(
+    () => extractAutoGlossary(clip.title, clip.tags, clip.notes),
+    [clip.title, clip.tags, clip.notes],
+  );
+  const autoGlossaryCount = autoGlossary ? autoGlossary.split(",").filter(Boolean).length : 0;
 
   const [followPlayhead, setFollowPlayhead] = useState(true);
   const [page, setPage] = useState(0);
@@ -370,7 +393,11 @@ export function TranscriptPane({
       segments_count: 0,
     });
     try {
-      await onTranscribeLocal(language, glossary);
+      const mergedGlossary = [autoGlossary, glossary]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(", ");
+      await onTranscribeLocal(language, mergedGlossary);
       setFeedback({ kind: "ok", message: "Local transcription finished." });
       toast.success("Local transcription completed.");
     } catch (err) {
@@ -379,6 +406,141 @@ export function TranscriptPane({
     } finally {
       setTranscribing(false);
       setProgress(null);
+    }
+  };
+
+  const handleAiCloudTranscribe = async () => {
+    const aiCfg = loadAiSettings();
+    if (!supportsCloudWhisper(aiCfg)) {
+      toast.info(
+        "Configure a Groq (free tier) or OpenAI API key in Settings → AI Assistant first.",
+      );
+      return;
+    }
+    setFeedback(null);
+    setAiBusy(true);
+    try {
+      let audioBlob: Blob;
+      let filename = "audio.mp3";
+      if (inTauri) {
+        const bytes = await extractClipAudioForAi(clip.id);
+        audioBlob = new Blob([new Uint8Array(bytes)], { type: "audio/mpeg" });
+      } else {
+        const url = resolveAssetUrl(clip.file_path);
+        if (!url || url.startsWith("web-demo://")) {
+          throw new Error("Import a local video file (.mp4/.webm) to use AI Cloud Sub.");
+        }
+        const res = await fetch(url);
+        audioBlob = await res.blob();
+        filename = "video.webm";
+      }
+      const mergedGlossary = [autoGlossary, glossary]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(", ");
+      const segs = await aiTranscribeAudio(audioBlob, filename, language, mergedGlossary, aiCfg);
+      if (segs.length === 0) {
+        toast.info("AI returned no speech segments.");
+        return;
+      }
+      setRows(
+        segs.map((s) => ({
+          start: formatTimestamp(s.start_ms),
+          end: formatTimestamp(s.end_ms),
+          text: s.text,
+        })),
+      );
+      setPage(0);
+      setFeedback({
+        kind: "ok",
+        message: `AI generated ${segs.length} captions. Review and click Save Transcript.`,
+      });
+      toast.success(`AI generated ${segs.length} captions!`);
+    } catch (err) {
+      setFeedback({ kind: "err", message: String(err) });
+      toast.error(String(err));
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleAiOneClickPolish = async () => {
+    const aiCfg = loadAiSettings();
+    if (!isAiConfigured(aiCfg)) {
+      toast.info("Configure an AI provider in Settings → AI Assistant (or use Free Copy Prompt below).");
+      return;
+    }
+    const current: TranscriptSegment[] = rows
+      .map((r) => ({
+        start_ms: parseTimestampInput(r.start) ?? 0,
+        end_ms: parseTimestampInput(r.end) ?? 0,
+        text: r.text.trim(),
+      }))
+      .filter((s) => s.text.length > 0);
+    if (current.length === 0) {
+      toast.info("Add or transcribe captions first.");
+      return;
+    }
+    setAiBusy(true);
+    try {
+      const polished = await aiPolishSegments(clip.title, current, aiCfg);
+      setRows(
+        polished.map((s) => ({
+          start: formatTimestamp(s.start_ms),
+          end: formatTimestamp(s.end_ms),
+          text: s.text,
+        })),
+      );
+      setFeedback({
+        kind: "ok",
+        message: `AI polished ${polished.length} captions. Click Save Transcript to persist.`,
+      });
+      toast.success(`AI polished ${polished.length} captions!`);
+    } catch (err) {
+      setFeedback({ kind: "err", message: String(err) });
+      toast.error(String(err));
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleAiTranslate = async () => {
+    const aiCfg = loadAiSettings();
+    if (!isAiConfigured(aiCfg)) {
+      toast.info("Configure an AI provider in Settings → AI Assistant first.");
+      return;
+    }
+    const current: TranscriptSegment[] = rows
+      .map((r) => ({
+        start_ms: parseTimestampInput(r.start) ?? 0,
+        end_ms: parseTimestampInput(r.end) ?? 0,
+        text: r.text.trim(),
+      }))
+      .filter((s) => s.text.length > 0);
+    if (current.length === 0) {
+      toast.info("Add or transcribe captions first.");
+      return;
+    }
+    setAiBusy(true);
+    try {
+      const translated = await aiTranslateSegments(current, translateTarget, aiCfg);
+      setRows(
+        translated.map((s) => ({
+          start: formatTimestamp(s.start_ms),
+          end: formatTimestamp(s.end_ms),
+          text: s.text,
+        })),
+      );
+      setFeedback({
+        kind: "ok",
+        message: `Translated ${translated.length} captions to ${translateTarget}. Click Save Transcript.`,
+      });
+      toast.success(`Translated to ${translateTarget}!`);
+    } catch (err) {
+      setFeedback({ kind: "err", message: String(err) });
+      toast.error(String(err));
+    } finally {
+      setAiBusy(false);
     }
   };
 
@@ -444,13 +606,25 @@ export function TranscriptPane({
           <button
             type="button"
             onClick={handleTranscribe}
-            disabled={!inTauri || busy || transcribing}
+            disabled={!inTauri || busy || transcribing || aiBusy}
             title={!inTauri ? t("playground.whisperDesktopHint") : undefined}
             className="btn-accent flex min-h-[36px] items-center gap-1.5 px-3 text-xs"
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             {transcribing ? t("transcript.transcribing") : t("transcript.transcribe")}
           </button>
+
+          <button
+            type="button"
+            onClick={() => void handleAiCloudTranscribe()}
+            disabled={busy || transcribing || aiBusy}
+            title="Fast cloud transcription using Groq (free tier) or OpenAI Whisper API"
+            className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
+          >
+            <Cloud className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
+            {aiBusy ? "AI working..." : "AI Cloud Sub"}
+          </button>
+          <FeatureHint text="Local Whisper runs free & offline. AI Cloud Sub uses your Groq/OpenAI key in Settings for super-fast transcription on low-end laptops." />
 
           <button
             type="button"
@@ -543,38 +717,63 @@ export function TranscriptPane({
         </div>
 
         <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor="stt-glossary" className="block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-              {t("transcript.glossaryLabel")}
-            </label>
-            <div className="flex flex-wrap items-center gap-1">
-              {GLOSSARY_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => handleAppendGlossary(preset.terms)}
-                  className="control-surface min-h-[24px] px-2 text-[10px] font-medium"
-                >
-                  + {preset.label}
-                </button>
-              ))}
+          <button
+            type="button"
+            onClick={() => setAdvancedContextOpen((v) => !v)}
+            aria-expanded={advancedContextOpen}
+            className="flex items-center gap-1.5 text-[11px] font-medium hover:underline"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            {advancedContextOpen ? (
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            Advanced Context (Auto-detected: {autoGlossaryCount} terms)
+          </button>
+
+          {advancedContextOpen && (
+            <div className="space-y-1.5 pt-1">
+              {autoGlossary && (
+                <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                  Auto-glossary from title/tags/notes:{" "}
+                  <span className="font-mono-readout">{autoGlossary}</span>
+                </p>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="stt-glossary" className="block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                  {t("transcript.glossaryLabel")}
+                </label>
+                <div className="flex flex-wrap items-center gap-1">
+                  {GLOSSARY_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleAppendGlossary(preset.terms)}
+                      className="control-surface min-h-[24px] px-2 text-[10px] font-medium"
+                    >
+                      + {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <input
+                id="stt-glossary"
+                type="text"
+                value={glossary}
+                onChange={(e) => {
+                  setGlossary(e.target.value);
+                  try {
+                    localStorage.setItem("clipcontext-glossary", e.target.value);
+                  } catch {
+                    // ignore storage errors
+                  }
+                }}
+                placeholder={t("transcript.glossaryPlaceholder")}
+                className="field-input min-h-[36px] w-full px-3 text-xs"
+              />
             </div>
-          </div>
-          <input
-            id="stt-glossary"
-            type="text"
-            value={glossary}
-            onChange={(e) => {
-              setGlossary(e.target.value);
-              try {
-                localStorage.setItem("clipcontext-glossary", e.target.value);
-              } catch {
-                // ignore storage errors
-              }
-            }}
-            placeholder={t("transcript.glossaryPlaceholder")}
-            className="field-input min-h-[36px] w-full px-3 text-xs"
-          />
+          )}
         </div>
 
         {sttStatus && !sttStatus.available && (
@@ -607,10 +806,45 @@ export function TranscriptPane({
               className="space-y-2.5 border-t pt-3"
               style={{ borderColor: "var(--border-subtle)" }}
             >
+              <div className="flex flex-wrap items-center gap-2 rounded-[7px] border p-2.5" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}>
+                <button
+                  type="button"
+                  disabled={aiBusy || rows.length === 0}
+                  onClick={() => void handleAiOneClickPolish()}
+                  className="btn-accent flex min-h-[32px] items-center gap-1.5 px-3 text-xs"
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  {aiBusy ? "Working..." : "1-Click Fix & Punctuate"}
+                </button>
+
+                <select
+                  aria-label="Target translation language"
+                  value={translateTarget}
+                  onChange={(e) => setTranslateTarget(e.target.value)}
+                  className="field-input min-h-[32px] px-2 text-xs"
+                >
+                  <option value="English">English</option>
+                  <option value="Indonesian">Bahasa Indonesia</option>
+                  <option value="Japanese">Japanese</option>
+                  <option value="Korean">Korean</option>
+                  <option value="Spanish">Spanish</option>
+                </select>
+
+                <button
+                  type="button"
+                  disabled={aiBusy || rows.length === 0}
+                  onClick={() => void handleAiTranslate()}
+                  className="control-surface flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium"
+                >
+                  <Languages className="h-3.5 w-3.5" aria-hidden="true" />
+                  Translate Subtitles
+                </button>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                  1. Copy prompt → 2. Paste into ChatGPT/Claude/Gemini → 3. Paste the returned JSON
-                  array below.
+                  Free (no API key): 1. Copy prompt → 2. Paste into ChatGPT/Claude/Gemini → 3. Paste
+                  the returned JSON array below.
                 </p>
                 <button
                   type="button"

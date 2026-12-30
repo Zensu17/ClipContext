@@ -1,8 +1,17 @@
-import { Cpu, Download, FolderOpen, RefreshCw, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { Cpu, Download, FolderOpen, RefreshCw, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { setAppLanguage } from "../i18n";
+import {
+  AI_PROVIDER_DEFAULTS,
+  defaultAiSettings,
+  loadAiSettings,
+  saveAiSettings,
+  type AiProviderId,
+  type AiProviderSettings,
+} from "../lib/aiAssistant";
 import {
   deleteWhisperModel,
   downloadWhisperModel,
@@ -21,6 +30,7 @@ interface EnvironmentDrawerProps {
   onRefresh: () => void;
   onSaveSettings: (settings: PerformanceSettings) => Promise<void>;
   onOpenDataDir: (path: string) => void;
+  onChangeDataDir?: () => void;
   onClose: () => void;
 }
 
@@ -62,10 +72,13 @@ export function EnvironmentDrawer({
   onRefresh,
   onSaveSettings,
   onOpenDataDir,
+  onChangeDataDir,
   onClose,
 }: EnvironmentDrawerProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isId = i18n.language.startsWith("id");
   const [tab, setTab] = useState<"general" | "system">("general");
+  const [aiSettings, setAiSettings] = useState<AiProviderSettings>(loadAiSettings);
   const [draft, setDraft] = useState<PerformanceSettings>({
     profile: "auto",
     video_encoder: "auto",
@@ -262,6 +275,21 @@ export function EnvironmentDrawer({
               {inTauri && !loading && !error && env && tab === "general" && (
                 <form onSubmit={handleSave} className="space-y-4">
                   <div>
+                    <label htmlFor="app-language-select" className="mb-1 block text-xs font-semibold">
+                      {isId ? "Bahasa Aplikasi" : "Application Language"}
+                    </label>
+                    <select
+                      id="app-language-select"
+                      value={isId ? "id" : "en"}
+                      onChange={(e) => setAppLanguage(e.target.value === "id" ? "id" : "en")}
+                      className="field-input min-h-[38px] w-full px-3 text-xs"
+                    >
+                      <option value="en">English (Default)</option>
+                      <option value="id">Bahasa Indonesia</option>
+                    </select>
+                  </div>
+
+                  <div>
                     <label htmlFor="perf-profile" className="mb-1 block text-xs font-semibold">
                       {t("settings.profileTier")}
                     </label>
@@ -457,6 +485,94 @@ export function EnvironmentDrawer({
                     <label htmlFor="reduced-effects-switch">{t("settings.reducedEffects")}</label>
                   </div>
 
+                  <div
+                    className="space-y-2.5 rounded-[8px] border p-3"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-canvas)",
+                    }}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-semibold">
+                      <Sparkles className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
+                      {isId
+                        ? "AI Subtitle Assistant (Opsional · BYOK)"
+                        : "AI Subtitle Assistant (Optional · BYOK)"}
+                    </div>
+                    <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                      {isId
+                        ? "Untuk transkrip cloud cepat (Groq/OpenAI), rapikan ejaan, terjemahkan subtitle, & isi catatan otomatis. Key hanya tersimpan di perangkat Anda."
+                        : "Enables fast cloud transcription (Groq/OpenAI), 1-click caption polish, translation, and auto-notes. Your key stays on this device only."}
+                    </p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <select
+                        aria-label="AI Provider"
+                        value={aiSettings.provider}
+                        onChange={(e) => {
+                          const next = e.target.value as AiProviderId;
+                          const defaults = defaultAiSettings(next);
+                          setAiSettings((prev) => ({
+                            ...defaults,
+                            apiKey: prev.provider === next ? prev.apiKey : "",
+                          }));
+                        }}
+                        className="field-input min-h-[34px] w-full px-2.5 text-xs"
+                      >
+                        {(Object.keys(AI_PROVIDER_DEFAULTS) as AiProviderId[]).map((pid) => (
+                          <option key={pid} value={pid}>
+                            {AI_PROVIDER_DEFAULTS[pid].label}
+                          </option>
+                        ))}
+                      </select>
+
+                      <input
+                        type="text"
+                        aria-label="AI Model"
+                        value={aiSettings.model}
+                        onChange={(e) =>
+                          setAiSettings((prev) => ({ ...prev, model: e.target.value }))
+                        }
+                        placeholder="Model ID"
+                        className="field-input font-mono-readout min-h-[34px] w-full px-2.5 text-xs"
+                      />
+                    </div>
+
+                    {AI_PROVIDER_DEFAULTS[aiSettings.provider].requiresKey && (
+                      <input
+                        type="password"
+                        aria-label="AI API Key"
+                        value={aiSettings.apiKey}
+                        onChange={(e) =>
+                          setAiSettings((prev) => ({ ...prev, apiKey: e.target.value }))
+                        }
+                        placeholder={
+                          aiSettings.provider === "groq"
+                            ? "gsk_..."
+                            : aiSettings.provider === "openai"
+                              ? "sk-..."
+                              : "AIza..."
+                        }
+                        className="field-input font-mono-readout min-h-[34px] w-full px-2.5 text-xs"
+                      />
+                    )}
+
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          saveAiSettings(aiSettings);
+                          toast.success(
+                            isId
+                              ? "Pengaturan AI Assistant disimpan lokal."
+                              : "AI Assistant settings saved locally.",
+                          );
+                        }}
+                        className="control-surface min-h-[30px] px-3 text-[11px] font-medium"
+                      >
+                        {isId ? "Simpan AI Key" : "Save AI Key"}
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
                     {saveMessage ? (
                       <span
@@ -571,15 +687,31 @@ export function EnvironmentDrawer({
                         {t("settings.dataDir")}
                       </dt>
                       <dd className="font-mono-readout mt-0.5 break-all">{env.data_dir}</dd>
+                      <dd className="mt-1 text-[10px]" style={{ color: "var(--text-secondary)" }}>
+                        {isId
+                          ? "Berisi: clips/ (video), exports/ (hasil render), markdown/ (catatan AI), thumbs/ (thumbnail), clipcontext.db (pencarian)."
+                          : "Contains: clips/ (videos), exports/ (renders), markdown/ (AI notes), thumbs/ (thumbnails), clipcontext.db (search index)."}
+                      </dd>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onOpenDataDir(env.data_dir)}
-                      className="control-surface flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium"
-                    >
-                      <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                      {t("settings.openFolder")}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {onChangeDataDir && (
+                        <button
+                          type="button"
+                          onClick={onChangeDataDir}
+                          className="control-surface flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium"
+                        >
+                          {isId ? "Ganti Folder" : "Change Folder"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onOpenDataDir(env.data_dir)}
+                        className="control-surface flex min-h-[32px] items-center gap-1.5 px-3 text-xs font-medium"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        {t("settings.openFolder")}
+                      </button>
+                    </div>
                   </div>
                 </dl>
               )}

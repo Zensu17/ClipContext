@@ -8,7 +8,9 @@ import { Toaster, toast } from "sonner";
 import { ClipSidebar } from "./components/ClipSidebar";
 import { ClipWorkspace, type StudioTab } from "./components/ClipWorkspace";
 import { EnvironmentDrawer } from "./components/EnvironmentDrawer";
+import { FeatureGuideModal } from "./components/FeatureHelp";
 import { HeaderBar } from "./components/HeaderBar";
+import { LibrarySetupModal } from "./components/LibrarySetupModal";
 import { RecorderPanel } from "./components/RecorderPanel";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { RadixTooltip } from "./components/UiTooltip";
@@ -28,6 +30,7 @@ import {
   getClip,
   getClipSubtitleStyle,
   getEnvironmentStatus,
+  getLibrarySetupStatus,
   getRecordingStatus,
   importSrt,
   importVideo,
@@ -38,6 +41,7 @@ import {
   pickVideoFile,
   savePerformanceSettings,
   saveTranscript,
+  setLibraryDirectory,
   startRecording,
   stopRecording,
   transcribeClipLocal,
@@ -70,6 +74,7 @@ import {
   type ClipRecord,
   type ClipSummary,
   type EnvironmentStatus,
+  type LibrarySetupStatus,
   type PerformanceSettings,
   type SubtitleStyle,
   type TranscriptSegment,
@@ -164,6 +169,10 @@ export function App() {
   });
   const [draggingFile, setDraggingFile] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [libraryStatus, setLibraryStatus] = useState<LibrarySetupStatus | null>(null);
+  const [libraryModalOpen, setLibraryModalOpen] = useState(false);
+  const [librarySaving, setLibrarySaving] = useState(false);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -278,6 +287,14 @@ export function App() {
 
   useEffect(() => {
     if (!inTauri) return;
+    void getLibrarySetupStatus()
+      .then((status) => {
+        setLibraryStatus(status);
+        if (!status.configured) {
+          setLibraryModalOpen(true);
+        }
+      })
+      .catch(() => undefined);
     void refreshEnv();
     void getRecordingStatus()
       .then((status) => {
@@ -899,6 +916,20 @@ export function App() {
     void startClipContextTour(i18n.language.startsWith("id"), Boolean(selectedClip));
   };
 
+  const handleSaveLibraryDir = async (newDir: string) => {
+    setLibrarySaving(true);
+    try {
+      const next = await setLibraryDirectory(newDir);
+      setLibraryStatus(next);
+      setSelectedId(null);
+      setSelectedClip(null);
+      await refreshEnv(true);
+      await refreshClips(searchQuery, activeTag);
+    } finally {
+      setLibrarySaving(false);
+    }
+  };
+
   const handleGoHome = () => {
     setSelectedId(null);
     setSelectedClip(null);
@@ -1000,6 +1031,7 @@ export function App() {
           onOpenEnvironment={() => setEnvOpen(true)}
           onOpenCommand={() => setCommandOpen(true)}
           onStartTour={handleStartTour}
+          onOpenGuide={() => setGuideOpen(true)}
         />
 
         {!inTauri && (
@@ -1104,8 +1136,23 @@ export function App() {
           onRefresh={() => void refreshEnv(true)}
           onSaveSettings={handleSavePerformanceSettings}
           onOpenDataDir={(dir) => void handleOpenPath(dir)}
+          onChangeDataDir={() => {
+            setEnvOpen(false);
+            setLibraryModalOpen(true);
+          }}
           onClose={() => setEnvOpen(false)}
         />
+
+        <LibrarySetupModal
+          open={libraryModalOpen && inTauri}
+          status={libraryStatus}
+          required={Boolean(libraryStatus && !libraryStatus.configured)}
+          busy={librarySaving}
+          onSaveDirectory={handleSaveLibraryDir}
+          onClose={() => setLibraryModalOpen(false)}
+        />
+
+        <FeatureGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
 
         <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 

@@ -286,3 +286,9 @@ export interface WhisperModelInfo {
   downloaded: boolean;
   disk_size_mb: number | null;
 }
+
+export interface LibrarySetupStatus {
+  configured: boolean;
+  current_dir: string;
+  default_dir: string;
+}
