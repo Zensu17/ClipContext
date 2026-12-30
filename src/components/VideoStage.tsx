@@ -39,6 +39,7 @@ import type {
   ClipEditPlan,
   SubtitleStyle,
   TranscriptSegment,
+  ZoomKeyframe,
 } from "../types/clip";
 
 interface VideoStageProps {
@@ -88,6 +89,31 @@ const TransportTimecode = memo(function TransportTimecode({
       {" / "}
       {formatDuration(durationMs)}
     </span>
+  );
+});
+
+const ZoomableMediaFrame = memo(function ZoomableMediaFrame({
+  zoomKeyframes,
+  children,
+}: {
+  zoomKeyframes: ZoomKeyframe[];
+  children: React.ReactNode;
+}) {
+  const activeIdx = useEditorStore((s) =>
+    zoomKeyframes.findIndex((z) => s.playheadMs >= z.start_ms && s.playheadMs <= z.end_ms),
+  );
+  const active = activeIdx >= 0 ? zoomKeyframes[activeIdx] : null;
+  return (
+    <div
+      className="h-full w-full"
+      style={{
+        transform: active ? `scale(${active.scale})` : "scale(1)",
+        transformOrigin: active ? `${active.x_pct}% ${active.y_pct}%` : "50% 50%",
+        transition: "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)",
+      }}
+    >
+      {children}
+    </div>
   );
 });
 
@@ -895,10 +921,14 @@ export function VideoStage({
                 boxShadow: "0 18px 42px rgba(0, 0, 0, 0.48)",
               }}
             >
-              {mediaElement}
+              <ZoomableMediaFrame zoomKeyframes={edits.zoom_keyframes ?? []}>
+                {mediaElement}
+              </ZoomableMediaFrame>
             </div>
           ) : (
-            mediaElement
+            <ZoomableMediaFrame zoomKeyframes={edits.zoom_keyframes ?? []}>
+              {mediaElement}
+            </ZoomableMediaFrame>
           )}
 
           {wmText && (

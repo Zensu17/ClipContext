@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  auditSubtitleQuality,
   buildChaptersText,
   extractAutoGlossary,
+  fixSubtitleIssues,
   removeFillersFromSegments,
   STT_LANGUAGES,
   stripFillerWords,
@@ -55,5 +57,26 @@ describe("transcriptHelpers", () => {
     expect(out).toContain("CI/CD");
     expect(out.toLowerCase()).not.toContain("demo");
     expect(out.toLowerCase()).not.toContain("the");
+  });
+
+  it("audits and fixes overlapping and overly long subtitles", () => {
+    const bad = [
+      {
+        start_ms: 0,
+        end_ms: 3000,
+        text: "This is a very long caption line that goes on and on with way too many words for a comfortable two-line subtitle display on screen",
+      },
+      { start_ms: 2500, end_ms: 4000, text: "Overlapping cue" },
+    ];
+    const report = auditSubtitleQuality(bad, 42);
+    expect(report.tooLongCount).toBe(1);
+    expect(report.overlapCount).toBe(1);
+    expect(report.issueCount).toBeGreaterThanOrEqual(2);
+
+    const fixed = fixSubtitleIssues(bad, 42);
+    expect(fixed.length).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < fixed.length - 1; i += 1) {
+      expect(fixed[i].end_ms).toBeLessThanOrEqual(fixed[i + 1].start_ms);
+    }
   });
 });

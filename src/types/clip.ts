@@ -45,6 +45,15 @@ export interface TimelineMarker {
   label: string;
 }
 
+export interface ZoomKeyframe {
+  id: string;
+  start_ms: number;
+  end_ms: number;
+  scale: number;
+  x_pct: number;
+  y_pct: number;
+}
+
 export type VideoFilterPresetId =
   | "none"
   | "vivid"
@@ -94,6 +103,7 @@ export interface ClipEditPlan {
   backdrop_preset?: BackdropPresetId;
   backdrop_padding?: number;
   backdrop_radius?: number;
+  zoom_keyframes?: ZoomKeyframe[];
 }
 
 export const DEFAULT_EDIT_PLAN: ClipEditPlan = {
@@ -119,6 +129,7 @@ export const DEFAULT_EDIT_PLAN: ClipEditPlan = {
   backdrop_preset: "none",
   backdrop_padding: 8,
   backdrop_radius: 16,
+  zoom_keyframes: [],
 };
 
 export interface ClipRecord extends ClipSummary {

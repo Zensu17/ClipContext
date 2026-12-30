@@ -17,17 +17,20 @@ import {
   Volume2,
   VolumeX,
   Wand2,
+  ZoomIn,
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { formatTimestamp } from "../lib/format";
 import { isTauriRuntime } from "../lib/tauri";
 import { BACKDROP_PRESETS, VIDEO_FILTER_PRESETS } from "../lib/videoFilters";
+import { useEditorStore } from "../store/useEditorStore";
 import type {
   AspectRatioId,
   BlurRegion,
   ClipEditPlan,
   WatermarkPosition,
+  ZoomKeyframe,
 } from "../types/clip";
 import { StudioSlider, StudioSwitch } from "./StudioControls";
 
@@ -43,6 +46,8 @@ interface VideoEditPaneProps {
   onRemoveBlur: (id: string) => void;
   onSeekMs?: (ms: number) => void;
   onRemoveMarker?: (id: string) => void;
+  onAddZoomKeyframe?: (kf: ZoomKeyframe) => void;
+  onRemoveZoomKeyframe?: (id: string) => void;
   onDetectSilence: (noiseDb: number, minSilenceSec: number) => Promise<void>;
   onSaveEdits: (clipId: string, edits: ClipEditPlan) => Promise<void>;
 }
@@ -66,6 +71,7 @@ const WATERMARK_POSITIONS: Array<{ id: WatermarkPosition; label: string }> = [
 
 export function VideoEditPane({
   clipId,
+  durationMs,
   edits,
   drawingBlur,
   dirty = false,
@@ -75,6 +81,8 @@ export function VideoEditPane({
   onRemoveBlur,
   onSeekMs,
   onRemoveMarker,
+  onAddZoomKeyframe,
+  onRemoveZoomKeyframe,
   onDetectSilence,
   onSaveEdits,
 }: VideoEditPaneProps) {
@@ -82,7 +90,14 @@ export function VideoEditPane({
   const [minSilenceSec, setMinSilenceSec] = useState(0.8);
   const [detecting, setDetecting] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [zoomScale, setZoomScale] = useState(1.5);
+  const [zoomFocus, setZoomFocus] = useState<{ label: string; x: number; y: number }>({
+    label: "Center",
+    x: 50,
+    y: 50,
+  });
   const inTauri = isTauriRuntime();
+  const zoomKeyframes = edits.zoom_keyframes ?? [];
 
   const handleSilenceDetect = async () => {
     setDetecting(true);
@@ -318,6 +333,109 @@ export function VideoEditPane({
               />
             </div>
           </div>
+        )}
+      </section>
+
+      {/* 2c. Auto-Zoom / Spotlight Keyframes */}
+      <section aria-label="Auto-zoom spotlight keyframes" className="studio-card space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ZoomIn className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
+            <div>
+              <h3 className="text-sm font-semibold">Auto-Zoom / Spotlight</h3>
+              <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                Add smooth zoom-in moments at the current playhead to highlight code or UI.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const cur = useEditorStore.getState().playheadMs;
+              const end = Math.min(Math.max(durationMs, cur + 500), cur + 3000);
+              onAddZoomKeyframe?.({
+                id: `zoom-${Date.now()}`,
+                start_ms: Math.max(0, Math.round(cur)),
+                end_ms: Math.round(end),
+                scale: zoomScale,
+                x_pct: zoomFocus.x,
+                y_pct: zoomFocus.y,
+              });
+              toast.success(`Added ${zoomScale}x zoom at ${formatTimestamp(cur)}.`);
+            }}
+            className="btn-accent min-h-[32px] px-3 text-xs"
+          >
+            + Add 3s Zoom
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1" role="group" aria-label="Zoom scale">
+            {[1.25, 1.5, 1.75, 2.0].map((s) => (
+              <button
+                key={s}
+                type="button"
+                aria-pressed={zoomScale === s}
+                onClick={() => setZoomScale(s)}
+                className={`font-mono-readout min-h-[28px] px-2 text-[11px] font-medium ${
+                  zoomScale === s ? "btn-accent" : "control-surface"
+                }`}
+              >
+                {s}x
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Zoom focus">
+            {[
+              { label: "Center", x: 50, y: 50 },
+              { label: "Top-Left", x: 25, y: 25 },
+              { label: "Top-Right", x: 75, y: 25 },
+              { label: "Bottom-Left", x: 25, y: 75 },
+              { label: "Bottom-Right", x: 75, y: 75 },
+            ].map((pos) => (
+              <button
+                key={pos.label}
+                type="button"
+                aria-pressed={zoomFocus.label === pos.label}
+                onClick={() => setZoomFocus(pos)}
+                className={`min-h-[28px] px-2 text-[10px] font-medium ${
+                  zoomFocus.label === pos.label ? "btn-accent" : "control-surface"
+                }`}
+              >
+                {pos.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {zoomKeyframes.length > 0 && (
+          <ul className="space-y-1.5">
+            {zoomKeyframes.map((z) => (
+              <li
+                key={z.id}
+                className="flex items-center justify-between gap-2 rounded-[7px] border px-3 py-1.5 text-xs"
+                style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-elevated)" }}
+              >
+                <button
+                  type="button"
+                  onClick={() => onSeekMs?.(z.start_ms)}
+                  className="font-mono-readout text-left hover:underline"
+                >
+                  {formatTimestamp(z.start_ms)}–{formatTimestamp(z.end_ms)} · {z.scale}x ({Math.round(z.x_pct)}%, {Math.round(z.y_pct)}%)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRemoveZoomKeyframe?.(z.id)}
+                  aria-label="Remove zoom keyframe"
+                  className="control-surface flex h-6 w-6 items-center justify-center"
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
 

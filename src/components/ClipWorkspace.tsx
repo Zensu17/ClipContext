@@ -157,6 +157,8 @@ export function ClipWorkspace({
     removeBlurRegion,
     addMarker,
     removeMarker,
+    addZoomKeyframe,
+    removeZoomKeyframe,
   } = useEditorStore();
 
   useEffect(() => {
@@ -622,6 +624,8 @@ export function ClipWorkspace({
                   onRemoveBlur={removeBlurRegion}
                   onSeekMs={seekToMs}
                   onRemoveMarker={removeMarker}
+                  onAddZoomKeyframe={addZoomKeyframe}
+                  onRemoveZoomKeyframe={removeZoomKeyframe}
                   onDetectSilence={async (noiseDb, minSilenceSec) => {
                     const ranges = await onDetectSilence(clip.id, noiseDb, minSilenceSec);
                     applyKeepRanges(ranges);

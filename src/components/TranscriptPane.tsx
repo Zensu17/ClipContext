@@ -36,12 +36,15 @@ import { buildAiPolishPrompt, parseAiPolishJson } from "../lib/aiPolish";
 import { formatDuration, formatTimestamp, parseTimestampInput } from "../lib/format";
 import { isRangeCut } from "../lib/playback";
 import {
+  auditSubtitleQuality,
   buildChaptersText,
   extractAutoGlossary,
+  fixSubtitleIssues,
   GLOSSARY_PRESETS,
   removeFillersFromSegments,
   STT_LANGUAGES,
 } from "../lib/transcriptHelpers";
+import { mergeBilingualSegments } from "../lib/webSubtitles";
 import { useEditorStore } from "../store/useEditorStore";
 import { extractClipAudioForAi, isTauriRuntime, resolveAssetUrl } from "../lib/tauri";
 import { FeatureHint } from "./FeatureHelp";
@@ -112,6 +115,7 @@ export function TranscriptPane({
   const [aiJsonInput, setAiJsonInput] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
   const [translateTarget, setTranslateTarget] = useState("English");
+  const [bilingualMode, setBilingualMode] = useState(false);
   const [advancedContextOpen, setAdvancedContextOpen] = useState(false);
 
   const autoGlossary = useMemo(
@@ -135,6 +139,37 @@ export function TranscriptPane({
     }
     return acc;
   }, 0);
+
+  const qualityReport = useMemo(() => {
+    const parsed: TranscriptSegment[] = rows
+      .map((r) => ({
+        start_ms: parseTimestampInput(r.start) ?? 0,
+        end_ms: parseTimestampInput(r.end) ?? 0,
+        text: r.text,
+      }))
+      .filter((s) => s.text.trim().length > 0);
+    return auditSubtitleQuality(parsed, subtitleStyle.max_chars_per_line);
+  }, [rows, subtitleStyle.max_chars_per_line]);
+
+  const handleFixQuality = () => {
+    const parsed: TranscriptSegment[] = rows
+      .map((r) => ({
+        start_ms: parseTimestampInput(r.start) ?? 0,
+        end_ms: parseTimestampInput(r.end) ?? 0,
+        text: r.text,
+      }))
+      .filter((s) => s.text.trim().length > 0);
+    const fixed = fixSubtitleIssues(parsed, subtitleStyle.max_chars_per_line);
+    setRows(
+      fixed.map((s) => ({
+        start: formatTimestamp(s.start_ms),
+        end: formatTimestamp(s.end_ms),
+        text: s.text,
+      })),
+    );
+    setPage(0);
+    toast.success("Fixed subtitle timing overlaps and long lines. Click Save Transcript.");
+  };
 
   useEffect(() => {
     setRows(
@@ -524,8 +559,11 @@ export function TranscriptPane({
     setAiBusy(true);
     try {
       const translated = await aiTranslateSegments(current, translateTarget, aiCfg);
+      const finalSegs = bilingualMode
+        ? mergeBilingualSegments(current, translated)
+        : translated;
       setRows(
-        translated.map((s) => ({
+        finalSegs.map((s) => ({
           start: formatTimestamp(s.start_ms),
           end: formatTimestamp(s.end_ms),
           text: s.text,
@@ -533,9 +571,13 @@ export function TranscriptPane({
       );
       setFeedback({
         kind: "ok",
-        message: `Translated ${translated.length} captions to ${translateTarget}. Click Save Transcript.`,
+        message: `${bilingualMode ? "Bilingual" : "Translated"} ${finalSegs.length} captions (${translateTarget}). Click Save Transcript.`,
       });
-      toast.success(`Translated to ${translateTarget}!`);
+      toast.success(
+        bilingualMode
+          ? `Added bilingual ${translateTarget} captions!`
+          : `Translated to ${translateTarget}!`,
+      );
     } catch (err) {
       setFeedback({ kind: "err", message: String(err) });
       toast.error(String(err));
@@ -839,6 +881,16 @@ export function TranscriptPane({
                   <Languages className="h-3.5 w-3.5" aria-hidden="true" />
                   Translate Subtitles
                 </button>
+
+                <label className="flex cursor-pointer items-center gap-1.5 text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                  <input
+                    type="checkbox"
+                    checked={bilingualMode}
+                    onChange={(e) => setBilingualMode(e.target.checked)}
+                    className="accent-[var(--accent)]"
+                  />
+                  Bilingual (Keep Original)
+                </label>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -980,6 +1032,32 @@ export function TranscriptPane({
                 </button>
               </>
             )}
+            {rows.length > 0 &&
+              (qualityReport.issueCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={handleFixQuality}
+                  title={`Long: ${qualityReport.tooLongCount}, Fast: ${qualityReport.tooFastCount}, Overlap: ${qualityReport.overlapCount}`}
+                  className="flex min-h-[26px] items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium"
+                  style={{
+                    borderColor: "rgba(245, 158, 11, 0.45)",
+                    backgroundColor: "rgba(245, 158, 11, 0.12)",
+                    color: "#f59e0b",
+                  }}
+                >
+                  {qualityReport.issueCount} issue{qualityReport.issueCount === 1 ? "" : "s"} · Fix All
+                </button>
+              ) : (
+                <span
+                  className="rounded-full border px-2 py-0.5 text-[10px] font-medium"
+                  style={{
+                    borderColor: "rgba(16, 185, 129, 0.4)",
+                    color: "var(--success)",
+                  }}
+                >
+                  Timing OK
+                </span>
+              ))}
           </div>
 
           <div className="flex items-center gap-2">

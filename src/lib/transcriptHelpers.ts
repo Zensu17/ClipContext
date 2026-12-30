@@ -1,4 +1,5 @@
 import type { TranscriptSegment } from "../types/clip";
+import { autoSplitSegmentsClient } from "./webSubtitles";
 
 export interface SttLanguageOption {
   code: string;
@@ -166,4 +167,78 @@ export function extractAutoGlossary(
   }
 
   return terms.slice(0, maxTerms).join(", ");
+}
+
+export interface SubtitleQualityReport {
+  total: number;
+  tooLongCount: number;
+  tooFastCount: number;
+  overlapCount: number;
+  issueCount: number;
+}
+
+export function auditSubtitleQuality(
+  segments: TranscriptSegment[],
+  maxCharsPerLine = 42,
+): SubtitleQualityReport {
+  const maxTotalChars = Math.max(44, maxCharsPerLine * 2);
+  let tooLongCount = 0;
+  let tooFastCount = 0;
+  let overlapCount = 0;
+
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    const text = seg.text.trim();
+    if (!text) continue;
+
+    if (text.length > maxTotalChars) {
+      tooLongCount += 1;
+    }
+
+    const durSec = Math.max(0.1, (seg.end_ms - seg.start_ms) / 1000);
+    if (text.length / durSec > 24) {
+      tooFastCount += 1;
+    }
+
+    if (i < segments.length - 1 && seg.end_ms > segments[i + 1].start_ms) {
+      overlapCount += 1;
+    }
+  }
+
+  return {
+    total: segments.length,
+    tooLongCount,
+    tooFastCount,
+    overlapCount,
+    issueCount: tooLongCount + tooFastCount + overlapCount,
+  };
+}
+
+export function fixSubtitleIssues(
+  segments: TranscriptSegment[],
+  maxCharsPerLine = 42,
+): TranscriptSegment[] {
+  const sorted = [...segments]
+    .filter((s) => s.text.trim().length > 0)
+    .sort((a, b) => a.start_ms - b.start_ms)
+    .map((s) => ({
+      ...s,
+      start_ms: Math.max(0, Math.round(s.start_ms)),
+      end_ms: Math.max(Math.round(s.start_ms) + 350, Math.round(s.end_ms)),
+    }));
+
+  const split = autoSplitSegmentsClient(sorted, maxCharsPerLine);
+
+  for (let i = 0; i < split.length; i += 1) {
+    if (i < split.length - 1 && split[i].end_ms > split[i + 1].start_ms) {
+      const clampedEnd = Math.max(split[i].start_ms + 200, split[i + 1].start_ms - 40);
+      split[i].end_ms = clampedEnd;
+      if (split[i + 1].start_ms < clampedEnd) {
+        split[i + 1].start_ms = clampedEnd + 40;
+        split[i + 1].end_ms = Math.max(split[i + 1].end_ms, split[i + 1].start_ms + 300);
+      }
+    }
+  }
+
+  return split;
 }

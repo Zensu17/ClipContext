@@ -116,4 +116,21 @@ describe("text-based editing range helpers", () => {
     useEditorStore.getState().undo();
     expect(useEditorStore.getState().edits.keep_ranges).toHaveLength(2);
   });
+
+  it("adds and removes zoom keyframes via useEditorStore", () => {
+    useEditorStore.getState().hydrate("clip-3", undefined, 10000);
+    useEditorStore.getState().addZoomKeyframe({
+      id: "z-1",
+      start_ms: 2000,
+      end_ms: 5000,
+      scale: 1.5,
+      x_pct: 50,
+      y_pct: 50,
+    });
+    expect(useEditorStore.getState().edits.zoom_keyframes).toHaveLength(1);
+    expect(useEditorStore.getState().dirty).toBe(true);
+
+    useEditorStore.getState().removeZoomKeyframe("z-1");
+    expect(useEditorStore.getState().edits.zoom_keyframes).toHaveLength(0);
+  });
 });

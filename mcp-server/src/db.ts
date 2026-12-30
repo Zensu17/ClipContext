@@ -30,6 +30,15 @@ export interface TimelineMarker {
   label: string;
 }
 
+export interface ZoomKeyframe {
+  id: string;
+  start_ms: number;
+  end_ms: number;
+  scale: number;
+  x_pct: number;
+  y_pct: number;
+}
+
 export interface ClipEditPlan {
   keep_ranges: KeepRange[];
   aspect_ratio: "original" | "16:9" | "9:16" | "1:1" | "4:5";
@@ -60,6 +69,7 @@ export interface ClipEditPlan {
     | "warm_paper";
   backdrop_padding?: number;
   backdrop_radius?: number;
+  zoom_keyframes?: ZoomKeyframe[];
 }
 
 export const DEFAULT_EDIT_PLAN: ClipEditPlan = {

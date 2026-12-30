@@ -447,3 +447,25 @@ export function triggerBrowserDownload(
   document.body.removeChild(a);
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/**
+ * Merge primary and translated segments into dual-line bilingual captions while
+ * keeping original segment timestamps intact.
+ */
+export function mergeBilingualSegments(
+  primary: TranscriptSegment[],
+  translated: TranscriptSegment[],
+): TranscriptSegment[] {
+  return primary.map((orig, idx) => {
+    const tr = translated[idx]?.text?.trim() ?? "";
+    const base = orig.text.trim();
+    if (!tr || tr.toLowerCase() === base.toLowerCase()) {
+      return { ...orig, text: base };
+    }
+    return {
+      start_ms: orig.start_ms,
+      end_ms: orig.end_ms,
+      text: `${base} | ${tr}`,
+    };
+  });
+}

@@ -1,9 +1,16 @@
 import { listen } from "@tauri-apps/api/event";
-import { Copy, Download, FileText, Film, FolderOpen, Smartphone, Sparkles, XCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Copy, Download, FileText, Film, FolderOpen, Plus, Smartphone, Sparkles, Trash2, XCircle } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { formatDuration } from "../lib/format";
+import {
+  buildExportPreflight,
+  deleteCustomRecipe,
+  loadAllRecipes,
+  saveCustomRecipe,
+  type StudioRecipe,
+} from "../lib/studioRecipes";
 import { applyPresetToStyle, getPresetMeta, SUBTITLE_ANIMATIONS } from "../lib/subtitlePresets";
 import { isTauriRuntime, pickSubtitleSavePath } from "../lib/tauri";
 import type {
@@ -76,6 +83,20 @@ export function ExportPane({
   const [subProgress, setSubProgress] = useState<SubtitleExportProgressEvent | null>(null);
   const [subOutput, setSubOutput] = useState<string | null>(null);
   const [subError, setSubError] = useState<string | null>(null);
+  const [recipes, setRecipes] = useState<StudioRecipe[]>(loadAllRecipes);
+  const [recipeName, setRecipeName] = useState("");
+
+  const preflight = useMemo(
+    () =>
+      buildExportPreflight(
+        clip.duration_ms,
+        edits,
+        hasTranscript,
+        burnSubtitles,
+        effectiveConfig?.tier ?? "balanced",
+      ),
+    [burnSubtitles, clip.duration_ms, edits, effectiveConfig?.tier, hasTranscript],
+  );
 
   useEffect(() => {
     setBurnSubtitles(clip.transcript_segments.length > 0);
@@ -284,6 +305,72 @@ export function ExportPane({
         </div>
       </section>
 
+      <section aria-label="Saved studio recipes" className="studio-card space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">Saved Studio Recipes</h3>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={recipeName}
+              onChange={(e) => setRecipeName(e.target.value)}
+              placeholder="Recipe name..."
+              className="field-input min-h-[28px] w-[140px] px-2 text-[11px]"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!recipeName.trim()) {
+                  toast.info("Enter a recipe name first.");
+                  return;
+                }
+                setRecipes(saveCustomRecipe(recipeName, edits, subtitleStyle));
+                setRecipeName("");
+                toast.success("Studio recipe saved!");
+              }}
+              className="control-surface flex min-h-[28px] items-center gap-1 px-2 text-[11px] font-medium"
+            >
+              <Plus className="h-3 w-3" aria-hidden="true" />
+              Save Look
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {recipes.map((r) => (
+            <div
+              key={r.id}
+              className="inline-flex items-center overflow-hidden rounded-[7px] border"
+              style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-elevated)" }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  onApplyQuickPreset?.({ ...edits, ...r.editsPatch }, r.subtitleStyle);
+                  toast.success(`Applied recipe "${r.name}".`);
+                }}
+                className="min-h-[30px] px-2.5 text-xs font-medium hover:bg-[var(--accent-soft)]"
+              >
+                {r.name}
+              </button>
+              {!r.builtin && (
+                <button
+                  type="button"
+                  aria-label={`Delete recipe ${r.name}`}
+                  onClick={() => {
+                    setRecipes(deleteCustomRecipe(r.id));
+                    toast.info(`Deleted recipe "${r.name}".`);
+                  }}
+                  className="flex h-[30px] w-[26px] items-center justify-center border-l hover:text-rose-400"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+
       <section aria-label="Export MP4 video" className="studio-card space-y-4 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -381,6 +468,30 @@ export function ExportPane({
             Add or transcribe captions in the Transcript tab to enable subtitle burn-in.
           </p>
         )}
+
+        <div
+          className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[7px] border px-3 py-2 text-[11px]"
+          style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-canvas)" }}
+        >
+          <span className="font-mono-readout font-semibold">
+            Final: {formatDuration(preflight.finalDurationMs)}
+          </span>
+          <span className="font-mono-readout" style={{ color: "var(--text-secondary)" }}>
+            Est. ~{preflight.estimatedSizeMb} MB
+          </span>
+          <span className="font-mono-readout" style={{ color: "var(--text-secondary)" }}>
+            {preflight.aspectRatio}
+          </span>
+          {preflight.activeEffects.map((fx) => (
+            <span
+              key={fx}
+              className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+              style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
+            >
+              {fx}
+            </span>
+          ))}
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button

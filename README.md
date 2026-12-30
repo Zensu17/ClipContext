@@ -44,7 +44,8 @@ Inside that folder:
 - **Local Whisper (Free & Offline):** 15+ languages, hardware-aware (`Eco` / `Balanced` / `Studio`, CUDA optional with CPU `int8` fallback), and an **In-App Whisper Model Manager** (`tiny`, `base`, `small`, `medium`, `large-v3-turbo`) in Settings to download, switch, or delete cached models.
 - **Auto Technical Glossary:** automatically extracts acronyms, CamelCase, tags, and proper nouns from your clip title, tags, and notes — no manual typing required (manual overrides tucked cleanly inside **Advanced Context**).
 - **AI Cloud Sub (Optional BYOK):** extracts lightweight 16 kHz mono MP3 audio and transcribes via **Groq (`whisper-large-v3-turbo` — fast free tier)** or **OpenAI (`whisper-1`)**, great for low-end laptops without Python/CUDA.
-- **1-Click AI Polish & Translate:** fix punctuation/technical terms or translate captions (English, Indonesian, Japanese, Korean, Spanish) using Groq, OpenAI, Gemini, or local **Ollama** — plus a **Free (No API Key)** Copy Prompt → Paste JSON workflow.
+- **1-Click AI Polish, Translate & Bilingual Dual-Subtitles:** fix punctuation/technical terms or translate captions (English, Indonesian, Japanese, Korean, Spanish) with an optional **Bilingual (Keep Original)** toggle — plus a **Free (No API Key)** Copy Prompt → Paste JSON workflow.
+- **Subtitle Quality Checker:** automatically flags overlapping timestamps, long lines, and fast reading speeds with a 1-click **Fix All** button.
 - **Text-Based Video Editing:** click the **scissors icon** on any transcript line to cut that moment from the video (click again to restore), synced with timeline Undo/Redo (`Ctrl+Z` / `Ctrl+Y`).
 - Utilities: **Auto-Split**, **Clean Fillers**, **Find & Replace**, **YT Chapters**, **Import `.srt`**.
 
@@ -54,12 +55,15 @@ Inside that folder:
 
 ### 4. Non-Destructive Video Editor (**Video Edit** tab & Timeline)
 - **Screen Studio Backdrop:** 7 studio presets (`Off`, `Sunset`, `Ocean`, `Carbon`, `Emerald`, `Aurora`, `Paper`) with adjustable **Padding (`%`)** and **Corner Radius (`px`)**, live CSS preview, and fast native FFmpeg render (static PPM gradient + PGM anti-aliased rounded mask).
+- **Auto-Zoom / Spotlight Keyframes:** add smooth `1.25x–2.0x` zoom-in moments focused on any screen corner or center (`crop` + `scale` + `overlay` in native FFmpeg).
 - **Interactive Waveform Timeline:** click/scrub preview, Zoom (`1x`–`4x`), Split (`S`), Bookmark Markers (`M`), Undo/Redo, and amber `Unsaved changes` indicator (auto-saved on export).
 - **Auto-Remove Silence**, **Aspect Ratio & Framing** (`original`, `16:9`, `9:16`, `1:1`, `4:5` with `blur_bg` or `crop_center`), **Speed (`0.75x`–`2x`)**, **Studio Voice Polish**, and **Privacy Blur Boxes**.
 - **More Video Polish (accordion):** 7 Color Grading presets + Brightness/Contrast/Saturation, Flip Horizontal, Rotate (`0°/90°/180°/270°`, properly swapping ASS dimensions), Audio Gain (`-12dB` to `+12dB`), Mute Audio, Fade In/Out, and Brand Watermark.
 - **Fixed Fullscreen Preview:** fills the screen proportionally with transport bar pinned at the bottom, frame snapshot PNG, volume slider, and live Skip Cuts.
 
 ### 5. Export & AI Agent Context (**Export** & **Notes & AI** tabs)
+- **Saved Studio Recipes:** apply built-in recipes (`TikTok Dev Short`, `Screen Studio Demo`, `Clean YouTube Tutorial`) or save your own custom look (aspect ratio + backdrop + color grade + subtitle style) for 1-click reuse.
+- **Export Pre-Flight Summary:** preview final duration (after cuts & speed), estimated file size, aspect ratio, and active effects before rendering.
 - Quick presets for **TikTok / Reels / Shorts (9:16)**, **YouTube / Demo (16:9)**, and **Ready for AI Agent**.
 - **MP4 Export** with live progress & cancel, plus **`.ass` / `.srt` / `.vtt` export** automatically remapped for timeline cuts, speed, aspect ratio, and rotation.
 - **AI Auto-Fill Notes & Tags** in the `Notes & AI` tab.

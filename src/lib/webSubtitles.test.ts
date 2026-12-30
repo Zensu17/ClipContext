@@ -6,6 +6,7 @@ import {
   formatAssClient,
   formatSrtClient,
   formatVttClient,
+  mergeBilingualSegments,
   parseSrtText,
   remapSegmentsForEdits,
 } from "./webSubtitles";
@@ -97,5 +98,15 @@ describe("webSubtitles client engine", () => {
     expect(md).toContain("## Context Notes");
     expect(md).toContain("## Transcript");
     expect(md).toContain("[00:12] Button fails to submit");
+  });
+
+  it("merges bilingual subtitles while preserving primary timestamps", () => {
+    const merged = mergeBilingualSegments(
+      [{ start_ms: 1000, end_ms: 3000, text: "Halo dunia" }],
+      [{ start_ms: 1050, end_ms: 3100, text: "Hello world" }],
+    );
+    expect(merged).toEqual([
+      { start_ms: 1000, end_ms: 3000, text: "Halo dunia | Hello world" },
+    ]);
   });
 });

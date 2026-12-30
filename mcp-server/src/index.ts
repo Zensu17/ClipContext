@@ -299,6 +299,18 @@ server.tool(
       .optional(),
     backdrop_padding: z.number().int().min(0).max(20).optional(),
     backdrop_radius: z.number().int().min(0).max(32).optional(),
+    zoom_keyframes: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          start_ms: z.number().int().min(0),
+          end_ms: z.number().int().min(100),
+          scale: z.number().min(1.1).max(2.5),
+          x_pct: z.number().min(0).max(100),
+          y_pct: z.number().min(0).max(100),
+        }),
+      )
+      .optional(),
   },
   async ({ clip_id, ...patch }) => {
     try {

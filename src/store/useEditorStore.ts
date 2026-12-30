@@ -5,6 +5,7 @@ import {
   type BlurRegion,
   type ClipEditPlan,
   type KeepRange,
+  type ZoomKeyframe,
 } from "../types/clip";
 
 const MAX_HISTORY = 40;
@@ -45,6 +46,8 @@ interface EditorState {
   removeBlurRegion: (id: string) => void;
   addMarker: (timeMs: number, label?: string) => void;
   removeMarker: (id: string) => void;
+  addZoomKeyframe: (kf: ZoomKeyframe) => void;
+  removeZoomKeyframe: (id: string) => void;
 }
 
 function normalizeEdits(raw: ClipEditPlan | undefined, durationMs: number): ClipEditPlan {
@@ -59,6 +62,7 @@ function normalizeEdits(raw: ClipEditPlan | undefined, durationMs: number): Clip
           : [],
     blur_regions: raw?.blur_regions ?? [],
     markers: raw?.markers ?? [],
+    zoom_keyframes: raw?.zoom_keyframes ?? [],
   };
   return base;
 }
@@ -230,6 +234,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     commitEdits({
       ...edits,
       markers: (edits.markers ?? []).filter((m) => m.id !== id),
+    });
+  },
+
+  addZoomKeyframe: (kf) => {
+    const { edits, commitEdits } = get();
+    const sorted = [...(edits.zoom_keyframes ?? []), kf].sort((a, b) => a.start_ms - b.start_ms);
+    commitEdits({ ...edits, zoom_keyframes: sorted });
+  },
+
+  removeZoomKeyframe: (id) => {
+    const { edits, commitEdits } = get();
+    commitEdits({
+      ...edits,
+      zoom_keyframes: (edits.zoom_keyframes ?? []).filter((z) => z.id !== id),
     });
   },
 }));

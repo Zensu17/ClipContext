@@ -755,6 +755,35 @@ where
         v_label = "[vframe]".to_string();
     }
 
+    // Auto-Zoom / Spotlight keyframes (crop + scale back inside active time windows).
+    for (idx, z) in edits.zoom_keyframes.iter().enumerate() {
+        let scale = z.scale.clamp(1.1, 2.5);
+        let s_out = crate::export::remap_time_ms(z.start_ms, &ranges, speed)
+            .unwrap_or(0) as f64
+            / 1000.0;
+        let e_out = crate::export::remap_time_ms(z.end_ms, &ranges, speed)
+            .unwrap_or(total_output_ms) as f64
+            / 1000.0;
+        if e_out <= s_out {
+            continue;
+        }
+        let cw = (((target_w as f32 / scale).round() as u32).clamp(64, target_w)) & !1;
+        let ch = (((target_h as f32 / scale).round() as u32).clamp(64, target_h)) & !1;
+        let max_cx = target_w.saturating_sub(cw) as f32;
+        let max_cy = target_h.saturating_sub(ch) as f32;
+        let cx = (((z.x_pct.clamp(0.0, 100.0) / 100.0) * target_w as f32) - (cw as f32 / 2.0))
+            .round()
+            .clamp(0.0, max_cx) as u32;
+        let cy = (((z.y_pct.clamp(0.0, 100.0) / 100.0) * target_h as f32) - (ch as f32 / 2.0))
+            .round()
+            .clamp(0.0, max_cy) as u32;
+        let next_v = format!("[vz{}]", idx);
+        graph_parts.push(format!(
+            "{v_label}split[vzm{idx}][vzc{idx}];[vzc{idx}]crop={cw}:{ch}:{cx}:{cy},scale={target_w}:{target_h}[vzs{idx}];[vzm{idx}][vzs{idx}]overlay=0:0:enable='between(t,{s_out:.3},{e_out:.3})'{next_v}"
+        ));
+        v_label = next_v;
+    }
+
     // Color grading (preset + manual EQ adjustments).
     let (base_b, base_c, base_s): (f32, f32, f32) = match edits.filter_preset.as_str() {
         "vivid" => (0.03, 1.12, 1.32),
@@ -1622,6 +1651,14 @@ mod tests {
             backdrop_preset: "ocean_slate".to_string(),
             backdrop_padding: 8,
             backdrop_radius: 16,
+            zoom_keyframes: vec![crate::db::ZoomKeyframe {
+                id: "z1".to_string(),
+                start_ms: 100,
+                end_ms: 700,
+                scale: 1.5,
+                x_pct: 50.0,
+                y_pct: 50.0,
+            }],
         };
         export_clip_with_edits(
             &src_mp4,

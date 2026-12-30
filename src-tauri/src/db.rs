@@ -47,6 +47,16 @@ pub struct TimelineMarker {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ZoomKeyframe {
+    pub id: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub scale: f32,
+    pub x_pct: f32,
+    pub y_pct: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ClipEditPlan {
     pub keep_ranges: Vec<KeepRange>,
@@ -71,6 +81,7 @@ pub struct ClipEditPlan {
     pub backdrop_preset: String,
     pub backdrop_padding: u8,
     pub backdrop_radius: u8,
+    pub zoom_keyframes: Vec<ZoomKeyframe>,
 }
 
 impl Default for ClipEditPlan {
@@ -98,6 +109,7 @@ impl Default for ClipEditPlan {
             backdrop_preset: "none".to_string(),
             backdrop_padding: 8,
             backdrop_radius: 16,
+            zoom_keyframes: Vec::new(),
         }
     }
 }
@@ -797,6 +809,14 @@ mod tests {
             backdrop_preset: "ocean_slate".to_string(),
             backdrop_padding: 8,
             backdrop_radius: 16,
+            zoom_keyframes: vec![ZoomKeyframe {
+                id: "z1".to_string(),
+                start_ms: 500,
+                end_ms: 1500,
+                scale: 1.5,
+                x_pct: 50.0,
+                y_pct: 40.0,
+            }],
         };
         let saved = db.update_clip_edits("clip-edit", &plan).expect("save edits");
         assert_eq!(saved.edits, plan);
