@@ -1,0 +1,31 @@
+name: Feature Request
+description: Suggest a new feature, subtitle preset, animation, or MCP tool for ClipContext.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: target
+    attributes:
+      label: Target Surface
+      options:
+        - Desktop App
+        - Web Playground
+        - Subtitle Presets / Animations
+        - MCP Server / AI Plugin
+        - Documentation / Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Goal
+      description: What workflow would this improve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe how you imagine it working.
+    validations:
+      required: true

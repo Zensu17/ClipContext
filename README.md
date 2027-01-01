@@ -1,13 +1,43 @@
-# ClipContext `v1.0`
+<p align="center">
+  <img src="public/social-preview.png" alt="ClipContext v1.0 — Local-First Video Studio & AI MCP Bridge" width="100%" />
+</p>
 
-**Local-first Windows screen/voice recorder, 24×22×10 animated subtitle studio, non-destructive video editor, voiced interactive Web Playground, and modular 11-tool MCP Plugin built for both humans and AI coding agents.**
+<h1 align="center">ClipContext <code>v1.0</code></h1>
 
-- **Live Web Showcase & Playground:** [https://zensu17.github.io/ClipContext/](https://zensu17.github.io/ClipContext/)
-- **Windows v1.0 Installer (`2.68 MB .exe` / `3.64 MB .msi`):** [GitHub Releases](https://github.com/Zensu17/ClipContext/releases)
-- **Repository:** [https://github.com/Zensu17/ClipContext](https://github.com/Zensu17/ClipContext)
-- **License:** [MIT](LICENSE)
+<p align="center">
+  <strong>Local-first Windows screen/voice recorder, 24×22×10 animated subtitle studio, non-destructive video editor, Full HD SFX Web Playground, and modular 11-tool MCP Plugin built for both humans and AI coding agents.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Zensu17/ClipContext/releases"><img src="https://img.shields.io/github/v/release/Zensu17/ClipContext?style=flat-square&color=e65a2b&label=Release" alt="Release" /></a>
+  <a href="https://github.com/Zensu17/ClipContext/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/Zensu17/ClipContext/release.yml?style=flat-square&label=Windows%20Build" alt="Windows Build" /></a>
+  <a href="https://github.com/Zensu17/ClipContext/actions/workflows/deploy-web.yml"><img src="https://img.shields.io/github/actions/workflow/status/Zensu17/ClipContext/deploy-web.yml?style=flat-square&label=Web%20Deploy" alt="Web Deploy" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Installer-2.68%20MB%20.exe-10b981?style=flat-square" alt="Installer Size" />
+  <img src="https://img.shields.io/badge/MCP%20Tools-11-f59e0b?style=flat-square" alt="11 MCP Tools" />
+</p>
+
+<p align="center">
+  <a href="https://zensu17.github.io/ClipContext/"><strong>Try Live Web Playground</strong></a> ·
+  <a href="https://github.com/Zensu17/ClipContext/releases"><strong>Download Windows v1.0 (.exe / .msi)</strong></a> ·
+  <a href="CHANGELOG.md"><strong>Changelog</strong></a> ·
+  <a href="CONTRIBUTING.md"><strong>Contributing</strong></a>
+</p>
 
 Everything runs locally on your machine with zero mandatory cloud uploads or watermarks: SQLite FTS5 full-text search, universal hardware-aware FFmpeg encoding (`h264_nvenc` / `h264_qsv` / `h264_amf` / `h264_mf` / `libx264` with automatic GPU→CPU fallback and below-normal background priority), offline `faster-whisper` transcription with CUDA compute cascade and an in-app Model Manager, optional BYOK **AI Subtitle Assistant** (Groq, OpenAI, Gemini, or local Ollama), animated `.ass` subtitle burn-in, and a standalone stdio MCP server / Antigravity Plugin.
+
+---
+
+## Why ClipContext?
+
+| Capability | ClipContext `v1.0` | Typical Paid Cloud / Desktop Tools |
+|---|---|---|
+| **Price & Watermark** | Free, MIT License, **0 watermarks** | Paid monthly subscription or watermark |
+| **Installer Size** | **2.68 MB** `.exe` (`3.64 MB` `.msi`) | 100 MB – 600 MB+ |
+| **Data Privacy** | **100% local-first** (SQLite + `.md` + offline Whisper) | Cloud upload required |
+| **Low-End Hardware** | Auto `Eco` mode + `h264_mf` / `x264` + GPU→CPU fallback | Heavy or requires dedicated GPU |
+| **AI Coding Agent Bridge** | **Built-in 11-tool MCP Server & Plugin** | None / copy-paste only |
+| **Try Before Installing** | **Full HD SFX Web Playground** (0 install) | Account signup / trial wall |
 
 ---
 

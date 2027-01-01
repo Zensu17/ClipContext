@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Try Live Web Playground
+    url: https://zensu17.github.io/ClipContext/
+    about: Test ClipContext directly in your browser with zero install.
+  - name: Download Windows v1.0.0 Installer
+    url: https://github.com/Zensu17/ClipContext/releases
+    about: Grab the latest .exe or .msi installer.

@@ -1,0 +1,39 @@
+name: Bug Report
+description: Report a bug in ClipContext Desktop, Web Playground, MCP Server, or Plugin.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Desktop App (Windows)
+        - Web Playground
+        - MCP Server / AI Plugin
+        - Subtitle Export (.ass / .srt / .vtt)
+        - Hardware Encoding / Whisper
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open ClipContext...
+        2. Click...
+        3. See error...
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System Specs (Optional)
+      placeholder: "e.g., Windows 11, 8 GB RAM, Intel Iris Xe / RTX 3060"
