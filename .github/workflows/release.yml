@@ -51,10 +51,44 @@ jobs:
           releaseBody: |
             Download the Windows installer (`.exe` or `.msi`) below. No Node.js or Rust required to run ClipContext Desktop.
 
-            - **Try in browser (no install):** https://zensu17.github.io/ClipContext/
-            - **AI Agent Plugin / MCP Server:** See `scripts/install.ps1` and `plugins/clipcontext/` in the repository.
+            ### What's New in v1.0.0
+            - **Universal CPU & GPU Engine:** Parallel probe across `h264_nvenc` → `h264_qsv` → `h264_amf` → `h264_mf` → `libx264`, `-hwaccel auto` decode, automatic GPU→CPU fallback, `BELOW_NORMAL_PRIORITY_CLASS` background jobs, CUDA compute cascade, and Eco `tiny` Whisper selection on ≤ 4.5 GB RAM laptops.
+            - **24 Presets × 22 Modern Fonts × 10 Animations:** Includes `Kinetic Lime`, `Glass Frost`, `Cinema Crisp`, `Gold Editorial`, `Retro Arcade`, `Rose Creator`, plus `Elastic Bounce`, `Typewriter`, and `Glow Pulse` synced to native FFmpeg `.ass` export.
+            - **Non-Destructive Video Studio:** Text-based cutting, Screen Studio Backdrop (6 gradients + custom solid hex), Auto-Zoom keyframes, Privacy Blur boxes, Waveform Timeline (`S`/`I`/`O`/`M`, Undo/Redo), Studio Recipes, and YouTube Pack.
+            - **`Notes & AI` Context Hub:** Auto-syncs Title, Tags, and Notes to local Markdown (`.md`), `Ctrl+K` SQLite FTS5 search, `Copy for AI`, and 1-click `AI Auto-Fill Notes & Tags`.
+            - **Unified Header & Feature Guide:** Language lives cleanly in Settings; single **Guide** button includes the full Feature Guide + Interactive Tour.
+            - **Full HD SFX Web Showcase & Playground:** Proportional landing page with Full HD SFX intro & demo videos (zero dubbing), interactive Before/After drag slider, Hardware Tier Estimator, and complete 11-tool MCP reference.
+            - **Standalone MCP Runtime & AI Plugin:** `scripts/install.ps1` deploys an independent runtime to `%LOCALAPPDATA%\ClipContext\mcp-server` (zero repo-coupled paths).
+
+            ### Links
+            - **Try in browser (0 install):** https://zensu17.github.io/ClipContext/
+            - **Repository & Modular Installer:** https://github.com/Zensu17/ClipContext
           releaseDraft: false
           prerelease: false
+
+      - name: Refresh Release Notes Body
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}
+        run: |
+          $notes = @"
+          Download the Windows installer (`.exe` or `.msi`) below. No Node.js or Rust required to run ClipContext Desktop.
+
+          ### What's New in v1.0.0
+          - **Universal CPU & GPU Engine:** Parallel probe across `h264_nvenc` → `h264_qsv` → `h264_amf` → `h264_mf` → `libx264`, `-hwaccel auto` decode, automatic GPU→CPU fallback, `BELOW_NORMAL_PRIORITY_CLASS` background jobs, CUDA compute cascade, and Eco `tiny` Whisper selection on ≤ 4.5 GB RAM laptops.
+          - **24 Presets × 22 Modern Fonts × 10 Animations:** Includes `Kinetic Lime`, `Glass Frost`, `Cinema Crisp`, `Gold Editorial`, `Retro Arcade`, `Rose Creator`, plus `Elastic Bounce`, `Typewriter`, and `Glow Pulse` synced to native FFmpeg `.ass` export.
+          - **Non-Destructive Video Studio:** Text-based cutting, Screen Studio Backdrop (6 gradients + custom solid hex), Auto-Zoom keyframes, Privacy Blur boxes, Waveform Timeline (`S`/`I`/`O`/`M`, Undo/Redo), Studio Recipes, and YouTube Pack.
+          - **`Notes & AI` Context Hub:** Auto-syncs Title, Tags, and Notes to local Markdown (`.md`), `Ctrl+K` SQLite FTS5 search, `Copy for AI`, and 1-click `AI Auto-Fill Notes & Tags`.
+          - **Unified Header & Feature Guide:** Language lives cleanly in Settings; single **Guide** button includes the full Feature Guide + Interactive Tour.
+          - **Full HD SFX Web Showcase & Playground:** Proportional landing page with Full HD SFX intro & demo videos (zero dubbing), interactive Before/After drag slider, Hardware Tier Estimator, and complete 11-tool MCP reference.
+          - **Standalone MCP Runtime & AI Plugin:** `scripts/install.ps1` deploys an independent runtime to `%LOCALAPPDATA%\ClipContext\mcp-server` (zero repo-coupled paths).
+
+          ### Links
+          - **Try in browser (0 install):** https://zensu17.github.io/ClipContext/
+          - **Repository & Modular Installer:** https://github.com/Zensu17/ClipContext
+          "@
+          gh release edit $env:RELEASE_TAG --title "ClipContext $env:RELEASE_TAG" --notes $notes
 
       - name: Upload Windows Installer Artifacts
         if: always()
