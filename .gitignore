@@ -4,6 +4,7 @@ src-tauri/target/
 mcp-server/dist/
 mcp-server/node_modules/
 data/
+media/
 .github/modernize/
 .antislop-pixel/
 *.db

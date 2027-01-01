@@ -13,11 +13,21 @@ use std::os::windows::process::CommandExt;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(target_os = "windows")]
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 
 fn command_hidden(program: &str) -> Command {
     let mut cmd = Command::new(program);
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+/// Spawn background media work below normal priority so low-end CPUs stay responsive.
+fn command_background(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
     cmd
 }
 
@@ -153,6 +163,21 @@ pub fn push_video_encoder_args(
                 &crf.to_string(),
                 "-qp_p",
                 &crf.to_string(),
+                "-pix_fmt",
+                "yuv420p",
+            ]);
+        }
+        "h264_mf" => {
+            let mf_quality = (100u8.saturating_sub(crf.saturating_mul(2)))
+                .clamp(45, 90)
+                .to_string();
+            cmd.args([
+                "-c:v",
+                "h264_mf",
+                "-rate_control",
+                "quality",
+                "-quality",
+                &mf_quality,
                 "-pix_fmt",
                 "yuv420p",
             ]);
@@ -569,6 +594,7 @@ where
         total_output_ms,
         config,
         &config.encoder,
+        config.encoder != "libx264",
         cancel_flag,
         &mut on_progress,
     );
@@ -584,6 +610,7 @@ where
         total_output_ms,
         config,
         "libx264",
+        false,
         cancel_flag,
         &mut on_progress,
     )
@@ -600,6 +627,7 @@ fn run_edited_export_once<F>(
     total_output_ms: u64,
     config: &EffectiveRuntimeConfig,
     encoder: &str,
+    use_hwaccel: bool,
     cancel_flag: &Arc<AtomicBool>,
     on_progress: &mut F,
 ) -> Result<(), String>
@@ -949,10 +977,12 @@ where
 
     let filter_complex = graph_parts.join(";");
 
-    let mut cmd = command_hidden("ffmpeg");
-    cmd.args(["-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats"])
-        .arg("-i")
-        .arg(input_path);
+    let mut cmd = command_background("ffmpeg");
+    cmd.args(["-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats"]);
+    if use_hwaccel {
+        cmd.args(["-hwaccel", "auto"]);
+    }
+    cmd.arg("-i").arg(input_path);
     for (asset_path, loop_img) in &extra_inputs {
         if *loop_img {
             cmd.args(["-loop", "1", "-framerate", "1"]);
@@ -1231,7 +1261,7 @@ pub fn generate_thumbnail(video_path: &Path, thumb_path: &Path, duration_ms: i64
 
 pub fn extract_wav_for_stt(video_path: &Path, wav_path: &Path) -> Result<(), String> {
     // Pre-clean audio (cut sub-80Hz rumble + ultrasonic hiss + normalize speech volume) for Whisper accuracy.
-    let cleaned = command_hidden("ffmpeg")
+    let cleaned = command_background("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-i"])
         .arg(video_path)
         .args([
@@ -1724,6 +1754,13 @@ mod tests {
         let nv_args: Vec<String> = nv.get_args().map(|a| a.to_string_lossy().to_string()).collect();
         assert!(nv_args.contains(&"h264_nvenc".to_string()));
         assert!(nv_args.contains(&"p4".to_string()));
+
+        let mut mf = Command::new("ffmpeg");
+        push_video_encoder_args(&mut mf, "h264_mf", "fast", 23, 0, false);
+        let mf_args: Vec<String> = mf.get_args().map(|a| a.to_string_lossy().to_string()).collect();
+        assert!(mf_args.contains(&"h264_mf".to_string()));
+        assert!(mf_args.contains(&"-rate_control".to_string()));
+        assert!(mf_args.contains(&"quality".to_string()));
 
         let mut sw = Command::new("ffmpeg");
         push_video_encoder_args(&mut sw, "libx264", "ultrafast", 26, 2, true);

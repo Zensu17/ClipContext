@@ -832,6 +832,7 @@ mod tests {
         let hw = HardwareProfile {
             logical_cores: 8,
             total_ram_gb: 16.0,
+            cpu_arch: "x86_64".to_string(),
             available_encoders: vec!["libx264".to_string()],
             preferred_encoder: "libx264".to_string(),
             recommended_tier: "balanced".to_string(),

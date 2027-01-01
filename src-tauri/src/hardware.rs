@@ -18,6 +18,8 @@ fn command_hidden(program: &str) -> Command {
 pub struct HardwareProfile {
     pub logical_cores: usize,
     pub total_ram_gb: f64,
+    #[serde(default)]
+    pub cpu_arch: String,
     pub available_encoders: Vec<String>,
     pub preferred_encoder: String,
     pub recommended_tier: String,
@@ -71,6 +73,20 @@ pub struct PerformanceConfigBundle {
     pub effective: EffectiveRuntimeConfig,
 }
 
+fn find_python_cmd() -> &'static str {
+    for bin in ["python", "python3"] {
+        if command_hidden(bin)
+            .args(["-c", "import sys"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+        {
+            return bin;
+        }
+    }
+    "python"
+}
+
 pub fn detect_cuda_whisper_ready() -> bool {
     let script = r#"
 import os, sys
@@ -97,7 +113,7 @@ try:
 except Exception:
     sys.exit(1)
 "#;
-    command_hidden("python")
+    command_hidden(find_python_cmd())
         .args(["-c", script])
         .output()
         .map(|o| o.status.success())
@@ -223,7 +239,7 @@ pub fn download_whisper_model_blocking(model_id: &str) -> Result<String, String>
         "from faster_whisper import download_model; print(download_model({:?}))",
         model_id
     );
-    let out = command_hidden("python")
+    let out = command_hidden(find_python_cmd())
         .args(["-c", &script])
         .output()
         .map_err(|e| format!("Failed to invoke python for Whisper model download: {}", e))?;
@@ -298,6 +314,7 @@ pub fn detect_cached_whisper_models() -> Vec<String> {
 pub fn detect_hardware_profile() -> HardwareProfile {
     let logical_cores = detect_logical_cores();
     let total_ram_gb = detect_total_ram_gb();
+    let cpu_arch = std::env::consts::ARCH.to_string();
     let available_encoders = probe_video_encoders();
     let preferred_encoder = pick_preferred_encoder(&available_encoders);
     let has_hw_encoder = preferred_encoder != "libx264";
@@ -308,6 +325,7 @@ pub fn detect_hardware_profile() -> HardwareProfile {
     HardwareProfile {
         logical_cores,
         total_ram_gb,
+        cpu_arch,
         available_encoders,
         preferred_encoder,
         recommended_tier,
@@ -368,36 +386,48 @@ pub fn detect_total_ram_gb() -> f64 {
 }
 
 pub fn probe_video_encoders() -> Vec<String> {
-    let candidates = ["h264_nvenc", "h264_qsv", "h264_amf", "libx264"];
-    let mut working = Vec::new();
+    let candidates = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "libx264"];
+    let results: Vec<Option<String>> = std::thread::scope(|s| {
+        let handles: Vec<_> = candidates
+            .iter()
+            .map(|&enc| {
+                s.spawn(move || {
+                    let status = command_hidden("ffmpeg")
+                        .args([
+                            "-hide_banner",
+                            "-loglevel",
+                            "error",
+                            "-f",
+                            "lavfi",
+                            "-i",
+                            "color=c=black:s=256x144:d=0.1",
+                            "-frames:v",
+                            "1",
+                            "-pix_fmt",
+                            "yuv420p",
+                            "-c:v",
+                            enc,
+                            "-f",
+                            "null",
+                            "-",
+                        ])
+                        .output();
+                    if matches!(status, Ok(out) if out.status.success()) {
+                        Some(enc.to_string())
+                    } else {
+                        None
+                    }
+                })
+            })
+            .collect();
 
-    for enc in candidates {
-        let status = command_hidden("ffmpeg")
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "color=c=black:s=256x144:d=0.1",
-                "-frames:v",
-                "1",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:v",
-                enc,
-                "-f",
-                "null",
-                "-",
-            ])
-            .output();
+        handles
+            .into_iter()
+            .map(|h| h.join().ok().flatten())
+            .collect()
+    });
 
-        if matches!(status, Ok(out) if out.status.success()) {
-            working.push(enc.to_string());
-        }
-    }
-
+    let mut working: Vec<String> = results.into_iter().flatten().collect();
     if !working.iter().any(|e| e == "libx264") {
         working.push("libx264".to_string());
     }
@@ -405,7 +435,7 @@ pub fn probe_video_encoders() -> Vec<String> {
 }
 
 fn pick_preferred_encoder(available: &[String]) -> String {
-    for candidate in ["h264_nvenc", "h264_qsv", "h264_amf", "libx264"] {
+    for candidate in ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "libx264"] {
         if available.iter().any(|e| e == candidate) {
             return candidate.to_string();
         }
@@ -459,7 +489,11 @@ pub fn resolve_runtime_config(
             (cores / 2).max(2),
             "ultrafast".to_string(),
             26,
-            "base".to_string(),
+            if hw.total_ram_gb <= 4.5 {
+                "tiny".to_string()
+            } else {
+                "base".to_string()
+            },
             (cores / 2).max(2),
             1,
             true,
@@ -535,18 +569,20 @@ mod tests {
         let low_hw = HardwareProfile {
             logical_cores: 4,
             total_ram_gb: 4.0,
+            cpu_arch: std::env::consts::ARCH.to_string(),
             available_encoders: vec!["libx264".to_string()],
             preferred_encoder: "libx264".to_string(),
             recommended_tier: recommend_tier(4, 4.0, false),
             cuda_whisper_ready: false,
-            cached_whisper_models: vec!["base".to_string()],
+            cached_whisper_models: vec!["tiny".to_string()],
         };
+        assert!(!low_hw.cpu_arch.is_empty());
         assert_eq!(low_hw.recommended_tier, "eco");
         let low_cfg = resolve_runtime_config(&low_hw, &PerformanceSettings::default());
         assert_eq!(low_cfg.tier, "eco");
         assert_eq!(low_cfg.record_fps, 24);
         assert_eq!(low_cfg.record_scale_height, Some(720));
-        assert_eq!(low_cfg.whisper_model, "base");
+        assert_eq!(low_cfg.whisper_model, "tiny");
         assert_eq!(low_cfg.whisper_device, "cpu");
         assert_eq!(low_cfg.whisper_beam_size, 1);
         assert!(low_cfg.reduced_effects);
@@ -554,6 +590,7 @@ mod tests {
         let mid_hw = HardwareProfile {
             logical_cores: 8,
             total_ram_gb: 12.0,
+            cpu_arch: "x86_64".to_string(),
             available_encoders: vec!["h264_qsv".to_string(), "libx264".to_string()],
             preferred_encoder: "h264_qsv".to_string(),
             recommended_tier: recommend_tier(8, 12.0, true),
@@ -570,6 +607,7 @@ mod tests {
         let high_hw = HardwareProfile {
             logical_cores: 12,
             total_ram_gb: 19.7,
+            cpu_arch: "x86_64".to_string(),
             available_encoders: vec![
                 "h264_nvenc".to_string(),
                 "h264_qsv".to_string(),
@@ -593,10 +631,32 @@ mod tests {
     }
 
     #[test]
+    fn prefers_h264_mf_over_software_x264() {
+        let available = vec!["h264_mf".to_string(), "libx264".to_string()];
+        assert_eq!(pick_preferred_encoder(&available), "h264_mf");
+
+        let arm_hw = HardwareProfile {
+            logical_cores: 4,
+            total_ram_gb: 6.0,
+            cpu_arch: "aarch64".to_string(),
+            available_encoders: available,
+            preferred_encoder: "h264_mf".to_string(),
+            recommended_tier: recommend_tier(4, 6.0, true),
+            cuda_whisper_ready: false,
+            cached_whisper_models: vec![],
+        };
+        let arm_cfg = resolve_runtime_config(&arm_hw, &PerformanceSettings::default());
+        assert_eq!(arm_cfg.tier, "eco");
+        assert_eq!(arm_cfg.whisper_model, "base");
+        assert_eq!(arm_cfg.encoder, "h264_mf");
+    }
+
+    #[test]
     fn explicit_overrides_apply_safely() {
         let hw = HardwareProfile {
             logical_cores: 12,
             total_ram_gb: 20.0,
+            cpu_arch: "x86_64".to_string(),
             available_encoders: vec!["h264_nvenc".to_string(), "libx264".to_string()],
             preferred_encoder: "h264_nvenc".to_string(),
             recommended_tier: "studio".to_string(),

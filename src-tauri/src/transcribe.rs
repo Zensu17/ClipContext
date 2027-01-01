@@ -11,12 +11,36 @@ use std::os::windows::process::CommandExt;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(target_os = "windows")]
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
 
 fn command_hidden(program: &str) -> Command {
     let mut cmd = Command::new(program);
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd
+}
+
+/// Keep local Whisper below normal priority so low-end desktops stay responsive.
+fn command_background(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+    cmd
+}
+
+fn find_python_cmd() -> &'static str {
+    for bin in ["python", "python3"] {
+        if command_hidden(bin)
+            .args(["-c", "import faster_whisper"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+        {
+            return bin;
+        }
+    }
+    "python"
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -296,10 +320,14 @@ def emit_chunks(seg, max_chars=82, max_dur=4.2):
 print(json.dumps({"type": "stage", "stage": "loading_model"}), flush=True)
 model = None
 if device == "cuda":
-    try:
-        model = WhisperModel(model_name, device="cuda", compute_type="int8_float16")
-    except Exception:
-        model = None
+    # Cascade compute types so older NVIDIA GTX/Pascal GPUs without FP16 Tensor Cores still accelerate.
+    for _ct in ("int8_float16", "float16", "int8", "float32"):
+        try:
+            model = WhisperModel(model_name, device="cuda", compute_type=_ct)
+            break
+        except Exception:
+            model = None
+    if model is None:
         device = "cpu"
 if model is None:
     model = WhisperModel(model_name, device="cpu", compute_type="int8", cpu_threads=cpu_threads)
@@ -319,13 +347,16 @@ segments, _ = model.transcribe(
 for s in segments:
     emit_chunks(s)
 "#;
-    let mut cmd = command_hidden("python");
+    let threads_str = config.whisper_cpu_threads.max(1).to_string();
+    let mut cmd = command_background(find_python_cmd());
     cmd.args(["-u", "-c", script])
         .arg(wav_path)
         .arg(language.trim())
         .env("CLIPCONTEXT_WHISPER_SIZE", &config.whisper_model)
         .env("CLIPCONTEXT_WHISPER_DEVICE", &config.whisper_device)
-        .env("CLIPCONTEXT_WHISPER_THREADS", config.whisper_cpu_threads.to_string())
+        .env("CLIPCONTEXT_WHISPER_THREADS", &threads_str)
+        .env("OMP_NUM_THREADS", &threads_str)
+        .env("MKL_NUM_THREADS", &threads_str)
         .env("CLIPCONTEXT_WHISPER_BEAM", config.whisper_beam_size.to_string())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

@@ -3,10 +3,11 @@
 **Local-first Windows desktop screen/voice recorder, animated subtitle studio, non-destructive video editor, interactive Web Playground, and modular 11-tool MCP Plugin built for both humans and AI coding agents.**
 
 - **Live Web Showcase & Playground:** [https://zensu17.github.io/ClipContext/](https://zensu17.github.io/ClipContext/)
-- **Windows v1.0 Installer (`.exe` / `.msi`):** [GitHub Releases](https://github.com/Zensu17/ClipContext/releases)
+- **Windows v1.0 Installer (`2.68 MB .exe` / `3.64 MB .msi`):** [GitHub Releases](https://github.com/Zensu17/ClipContext/releases)
 - **Repository:** [https://github.com/Zensu17/ClipContext](https://github.com/Zensu17/ClipContext)
+- **License:** [MIT](LICENSE)
 
-Everything runs locally on your machine with no mandatory cloud uploads or watermarks: SQLite FTS5 full-text search, FFmpeg encoding (`h264_nvenc` / `h264_qsv` / `h264_amf` / `libx264`), offline `faster-whisper` transcription with an in-app Model Manager, optional BYOK **AI Subtitle Assistant** (Groq free tier, OpenAI, Gemini, or local Ollama), animated `.ass` subtitle burn-in, and a stdio MCP server / Antigravity Plugin.
+Everything runs locally on your machine with no mandatory cloud uploads or watermarks: SQLite FTS5 full-text search, universal hardware-aware FFmpeg encoding (`h264_nvenc` / `h264_qsv` / `h264_amf` / `h264_mf` / `libx264` with automatic GPU→CPU fallback and below-normal background priority), offline `faster-whisper` transcription with CUDA compute cascade and an in-app Model Manager, optional BYOK **AI Subtitle Assistant** (Groq free tier, OpenAI, Gemini, or local Ollama), animated `.ass` subtitle burn-in, and a stdio MCP server / Antigravity Plugin.
 
 ---
 
@@ -15,7 +16,7 @@ Everything runs locally on your machine with no mandatory cloud uploads or water
 | Option | Best For | How to Install / Use |
 |---|---|---|
 | **Web Only** | Try ClipContext instantly with 0 install | Open [Web Playground](https://zensu17.github.io/ClipContext/) — includes Demo Clip, local `.mp4`/`.webm`/`.srt`/`.vtt` drag-drop, editing, & subtitle export |
-| **Desktop App** | Full screen recording, offline Whisper STT, FFmpeg MP4 export, Screen Studio Backdrop, Auto-Zoom | Download `.exe` / `.msi` from [GitHub Releases](https://github.com/Zensu17/ClipContext/releases) (no Node.js or Rust required) |
+| **Desktop App** | Full screen recording, offline Whisper STT, FFmpeg MP4 export, Screen Studio Backdrop, Auto-Zoom | Download `ClipContext_1.0.0_x64-setup.exe` (**2.68 MB**) or `.msi` (**3.64 MB**) from [GitHub Releases](https://github.com/Zensu17/ClipContext/releases) (no Node.js or Rust required) |
 | **MCP Server Only** | Attach 11 ClipContext tools to Cursor, Claude Desktop, Windsurf, or Antigravity | Run `powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Mode mcp` |
 | **AI Agent Plugin** | One-bundle Antigravity plugin (11 MCP tools + `clipcontext-studio` skill + rules, toggleable on/off) | Run `powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Mode plugin` |
 | **All-in-One** | Desktop App + AI Agent Plugin synced to the same local SQLite library | Install the Windows `.exe`/`.msi` **and** run `scripts/install.ps1 -Mode plugin` |
@@ -43,7 +44,7 @@ Inside that folder:
 ## Key Features (`v1.0.0`)
 
 ### 1. Web Landing Showcase & Interactive Playground
-- Dedicated **Product Overview** landing page (EN/ID, Dark/Light) with an interactive live subtitle preset preview and modular install picker.
+- Dedicated **Product Overview** landing page (EN/ID, Dark/Light) with an interactive **Mini Studio Sandbox** (4 animated word-highlight presets, 4 Screen Studio backdrops, Auto-Zoom toggle), live **AI Agent / MCP Simulator**, scroll-revealed bento grid, and modular install picker.
 - Switch seamlessly between **Overview** and the **Interactive Web Playground** (drag & drop `.mp4`/`.webm`/`.srt`/`.vtt`).
 
 ### 2. Local Whisper + AI Subtitle Assistant (**Transcript** tab)

@@ -55,6 +55,8 @@ function friendlyEncoderName(enc: string): string {
       return "Intel QuickSync (GPU)";
     case "h264_amf":
       return "AMD AMF (GPU)";
+    case "h264_mf":
+      return "Windows Media Foundation (Universal GPU)";
     case "libx264":
       return "CPU x264 (Universal / Safe)";
     default:
@@ -195,7 +197,9 @@ export function EnvironmentDrawer({
                 </h2>
                 {env && (
                   <p className="mt-0.5 text-[11px]" style={{ color: "var(--text-secondary)" }}>
-                    {env.hardware.logical_cores} core · {env.hardware.total_ram_gb.toFixed(1)} GB RAM ·{" "}
+                    {env.hardware.logical_cores} core
+                    {env.hardware.cpu_arch ? ` (${env.hardware.cpu_arch})` : ""} ·{" "}
+                    {env.hardware.total_ram_gb.toFixed(1)} GB RAM ·{" "}
                     <span style={{ color: cudaReady ? "var(--success)" : "#f59e0b" }}>
                       {cudaReady ? t("header.gpuReady") : t("header.cpuMode")}
                     </span>

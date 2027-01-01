@@ -1,5 +1,7 @@
 {
   "name": "clipcontext",
+  "version": "1.0.0",
+  "description": "Local-first Windows screen recorder, animated subtitle studio, non-destructive video editor, and 11-tool MCP bridge for AI coding agents.",
   "author": {
     "name": "Zensu17",
     "url": "https://github.com/Zensu17"
@@ -8,5 +10,15 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/Zensu17/ClipContext"
-  }
+  },
+  "license": "MIT",
+  "keywords": [
+    "clipcontext",
+    "mcp",
+    "video-editor",
+    "screen-recorder",
+    "subtitles",
+    "whisper",
+    "ffmpeg"
+  ]
 }

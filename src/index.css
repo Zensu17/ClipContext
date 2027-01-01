@@ -272,3 +272,29 @@ input[type="range"].studio-slider {
   border-radius: 6px;
   text-shadow: none;
 }
+
+/* Lightweight iGPU-friendly landing utilities (CSS gradients & compositor-only hover) */
+.landing-grid-bg {
+  background-image:
+    radial-gradient(ellipse 65% 45% at 50% 0%, rgba(230, 90, 43, 0.14), transparent 70%),
+    radial-gradient(circle, rgba(243, 241, 236, 0.08) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px;
+}
+
+:root[data-theme="light"] .landing-grid-bg {
+  background-image:
+    radial-gradient(ellipse 65% 45% at 50% 0%, rgba(194, 62, 20, 0.1), transparent 70%),
+    radial-gradient(circle, rgba(27, 25, 23, 0.08) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px;
+}
+
+.landing-card-hover {
+  transition: transform 180ms var(--ease-out), border-color 180ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .landing-card-hover:hover {
+    transform: translateY(-2px);
+    border-color: var(--border-control);
+  }
+}

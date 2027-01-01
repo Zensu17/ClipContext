@@ -159,6 +159,7 @@ export interface SttEngineStatus {
 export interface HardwareProfile {
   logical_cores: number;
   total_ram_gb: number;
+  cpu_arch?: string;
   available_encoders: string[];
   preferred_encoder: string;
   recommended_tier: "eco" | "balanced" | "studio" | string;
