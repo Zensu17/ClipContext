@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -25,7 +26,7 @@ const execFileAsync = promisify(execFile);
 
 const server = new McpServer({
   name: "clipcontext",
-  version: "0.2.0",
+  version: "1.0.0",
 });
 
 function withReadDb<T>(fn: (db: ReturnType<typeof openReadOnlyDb>) => T): T {
@@ -289,6 +290,7 @@ server.tool(
     backdrop_preset: z
       .enum([
         "none",
+        "solid",
         "sunset_amber",
         "ocean_slate",
         "midnight_carbon",
@@ -297,6 +299,7 @@ server.tool(
         "warm_paper",
       ])
       .optional(),
+    backdrop_color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
     backdrop_padding: z.number().int().min(0).max(20).optional(),
     backdrop_radius: z.number().int().min(0).max(32).optional(),
     zoom_keyframes: z

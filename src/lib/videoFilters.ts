@@ -76,6 +76,12 @@ export const BACKDROP_PRESETS: BackdropPresetMeta[] = [
     swatchCss: "linear-gradient(135deg, #1f2430 0%, #14171f 100%)",
   },
   {
+    id: "solid",
+    label: "Solid",
+    cssGradient: "#0f172a",
+    swatchCss: "linear-gradient(135deg, #e65a2b 0%, #0f172a 100%)",
+  },
+  {
     id: "sunset_amber",
     label: "Sunset",
     cssGradient: "linear-gradient(135deg, #f97316 0%, #be123c 100%)",
@@ -115,4 +121,15 @@ export const BACKDROP_PRESETS: BackdropPresetMeta[] = [
 
 export function getBackdropPreset(id: BackdropPresetId | undefined): BackdropPresetMeta {
   return BACKDROP_PRESETS.find((p) => p.id === id) ?? BACKDROP_PRESETS[0];
+}
+
+export function resolveBackdropBackground(
+  preset: BackdropPresetId | undefined,
+  customColor?: string,
+): string {
+  if (preset === "solid") {
+    const clean = (customColor ?? "").trim();
+    return /^#[0-9a-fA-F]{6}$/.test(clean) ? clean : "#0f172a";
+  }
+  return getBackdropPreset(preset).cssGradient;
 }

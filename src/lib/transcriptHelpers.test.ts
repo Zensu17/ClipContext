@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   auditSubtitleQuality,
   buildChaptersText,
+  buildYouTubePack,
   extractAutoGlossary,
   fixSubtitleIssues,
   mergeAdjacentSegments,
@@ -99,5 +100,21 @@ describe("transcriptHelpers", () => {
     const merged = mergeAdjacentSegments(segs, 0);
     expect(merged).toHaveLength(1);
     expect(merged[0]).toEqual({ start_ms: 300, end_ms: 3000, text: "First Second" });
+  });
+
+  it("builds a ready-to-paste YouTube description pack with chapters and hashtags", () => {
+    const pack = buildYouTubePack(
+      "ClipContext Demo",
+      "Local-first caption studio.",
+      "devtools, open source, captions",
+      [
+        { start_ms: 0, end_ms: 2000, text: "Intro" },
+        { start_ms: 50000, end_ms: 53000, text: "Export" },
+      ],
+    );
+    expect(pack).toContain("ClipContext Demo");
+    expect(pack).toContain("Chapters:");
+    expect(pack).toContain("00:00 Intro");
+    expect(pack).toContain("#devtools #opensource #captions");
   });
 });

@@ -12,6 +12,7 @@ import {
   type StudioRecipe,
 } from "../lib/studioRecipes";
 import { applyPresetToStyle, getPresetMeta, SUBTITLE_ANIMATIONS } from "../lib/subtitlePresets";
+import { buildYouTubePack } from "../lib/transcriptHelpers";
 import { isTauriRuntime, pickSubtitleSavePath } from "../lib/tauri";
 import type {
   ClipEditPlan,
@@ -301,6 +302,27 @@ export function ExportPane({
             <span className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
               {t("export.aiDesc")}
             </span>
+          </button>
+        </div>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => {
+              const pack = buildYouTubePack(
+                clip.title,
+                clip.notes,
+                clip.tags,
+                clip.transcript_segments,
+              );
+              void navigator.clipboard
+                .writeText(pack)
+                .then(() => toast.success("YouTube description pack copied (title, chapters, hashtags)!"))
+                .catch((err) => toast.error(String(err)));
+            }}
+            className="control-surface flex min-h-[30px] items-center gap-1.5 px-3 text-[11px] font-medium"
+          >
+            <Copy className="h-3 w-3" style={{ color: "var(--accent)" }} aria-hidden="true" />
+            Copy YouTube Pack (Chapters + Hashtags)
           </button>
         </div>
       </section>

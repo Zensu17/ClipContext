@@ -5,6 +5,7 @@ import {
   buildCssVideoFilter,
   buildCssVideoTransform,
   getBackdropPreset,
+  resolveBackdropBackground,
   resolveEffectiveEq,
 } from "./videoFilters";
 
@@ -36,8 +37,10 @@ describe("videoFilters", () => {
   });
 
   it("exposes Screen Studio backdrop presets with fallback to none", () => {
-    expect(BACKDROP_PRESETS).toHaveLength(7);
+    expect(BACKDROP_PRESETS).toHaveLength(8);
     expect(getBackdropPreset("ocean_slate").cssGradient).toContain("linear-gradient");
     expect(getBackdropPreset(undefined).id).toBe("none");
+    expect(resolveBackdropBackground("solid", "#1e293b")).toBe("#1e293b");
+    expect(resolveBackdropBackground("solid", "invalid")).toBe("#0f172a");
   });
 });

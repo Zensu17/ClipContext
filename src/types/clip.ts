@@ -73,6 +73,7 @@ export type AspectRatioId = "original" | "16:9" | "9:16" | "1:1" | "4:5";
 
 export type BackdropPresetId =
   | "none"
+  | "solid"
   | "sunset_amber"
   | "ocean_slate"
   | "midnight_carbon"
@@ -101,6 +102,7 @@ export interface ClipEditPlan {
   mute_audio?: boolean;
   markers?: TimelineMarker[];
   backdrop_preset?: BackdropPresetId;
+  backdrop_color?: string;
   backdrop_padding?: number;
   backdrop_radius?: number;
   zoom_keyframes?: ZoomKeyframe[];
@@ -127,6 +129,7 @@ export const DEFAULT_EDIT_PLAN: ClipEditPlan = {
   mute_audio: false,
   markers: [],
   backdrop_preset: "none",
+  backdrop_color: "#0f172a",
   backdrop_padding: 8,
   backdrop_radius: 16,
   zoom_keyframes: [],

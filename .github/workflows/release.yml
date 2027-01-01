@@ -11,6 +11,8 @@ permissions:
 
 jobs:
   build-windows:
+    permissions:
+      contents: write
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -44,8 +46,22 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "ClipContext ${{ github.ref_name }}"
-          releaseBody: "Download the Windows installer (.exe or .msi) below. No Node.js or Rust required to run ClipContext."
+          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}
+          releaseName: "ClipContext ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}"
+          releaseBody: |
+            Download the Windows installer (`.exe` or `.msi`) below. No Node.js or Rust required to run ClipContext Desktop.
+
+            - **Try in browser (no install):** https://zensu17.github.io/ClipContext/
+            - **AI Agent Plugin / MCP Server:** See `scripts/install.ps1` and `plugins/clipcontext/` in the repository.
           releaseDraft: false
           prerelease: false
+
+      - name: Upload Windows Installer Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClipContext-Windows-Installer
+          if-no-files-found: ignore
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi

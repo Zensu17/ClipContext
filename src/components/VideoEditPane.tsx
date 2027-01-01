@@ -272,9 +272,13 @@ export function VideoEditPane({
           </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-2 sm:grid-cols-7" role="group" aria-label="Backdrop preset">
+        <div className="grid grid-cols-4 gap-2 sm:grid-cols-8" role="group" aria-label="Backdrop preset">
           {BACKDROP_PRESETS.map((preset) => {
             const active = (edits.backdrop_preset ?? "none") === preset.id;
+            const swatch =
+              preset.id === "solid"
+                ? edits.backdrop_color || "#0f172a"
+                : preset.swatchCss;
             return (
               <button
                 key={preset.id}
@@ -291,13 +295,31 @@ export function VideoEditPane({
                 <span
                   aria-hidden="true"
                   className="h-6 w-full rounded-[4px] border border-white/15"
-                  style={{ background: preset.swatchCss }}
+                  style={{ background: swatch }}
                 />
                 <span>{preset.label}</span>
               </button>
             );
           })}
         </div>
+
+        {edits.backdrop_preset === "solid" && (
+          <div className="flex items-center gap-2 pt-0.5 text-xs">
+            <label htmlFor="backdrop-solid-color" style={{ color: "var(--text-secondary)" }}>
+              Custom brand color
+            </label>
+            <input
+              id="backdrop-solid-color"
+              type="color"
+              value={edits.backdrop_color || "#0f172a"}
+              onChange={(e) => onEditsChange({ ...edits, backdrop_color: e.target.value })}
+              className="h-7 w-10 cursor-pointer rounded border border-white/15 bg-transparent"
+            />
+            <span className="font-mono-readout text-[11px]" style={{ color: "var(--text-secondary)" }}>
+              {edits.backdrop_color || "#0f172a"}
+            </span>
+          </div>
+        )}
 
         {(edits.backdrop_preset ?? "none") !== "none" && (
           <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-2">

@@ -808,7 +808,7 @@ where
     // Screen Studio backdrop (static gradient PPM + optional rounded-corner PGM mask).
     let mut temp_assets: Vec<std::path::PathBuf> = Vec::new();
     let mut extra_inputs: Vec<(std::path::PathBuf, bool)> = Vec::new();
-    if let Some((c0, c1)) = backdrop_colors(&edits.backdrop_preset) {
+    if let Some((c0, c1)) = backdrop_colors_for_edits(edits) {
         let pad_frac = (edits.backdrop_padding.clamp(0, 20) as f64) / 100.0;
         let inner_w = (((target_w as f64 * (1.0 - 2.0 * pad_frac)).round() as u32).max(64)) & !1;
         let inner_h = (((target_h as f64 * (1.0 - 2.0 * pad_frac)).round() as u32).max(64)) & !1;
@@ -1080,6 +1080,28 @@ impl Drop for TempAssetGuard {
             let _ = std::fs::remove_file(p);
         }
     }
+}
+
+fn parse_hex_rgb(hex: &str) -> [u8; 3] {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() == 6 {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&clean[0..2], 16),
+            u8::from_str_radix(&clean[2..4], 16),
+            u8::from_str_radix(&clean[4..6], 16),
+        ) {
+            return [r, g, b];
+        }
+    }
+    [15, 23, 42]
+}
+
+fn backdrop_colors_for_edits(edits: &ClipEditPlan) -> Option<([u8; 3], [u8; 3])> {
+    if edits.backdrop_preset == "solid" {
+        let rgb = parse_hex_rgb(&edits.backdrop_color);
+        return Some((rgb, rgb));
+    }
+    backdrop_colors(&edits.backdrop_preset)
 }
 
 fn backdrop_colors(preset: &str) -> Option<([u8; 3], [u8; 3])> {
@@ -1649,6 +1671,7 @@ mod tests {
             mute_audio: false,
             markers: Vec::new(),
             backdrop_preset: "ocean_slate".to_string(),
+            backdrop_color: "#0f172a".to_string(),
             backdrop_padding: 8,
             backdrop_radius: 16,
             zoom_keyframes: vec![crate::db::ZoomKeyframe {
@@ -1716,5 +1739,17 @@ mod tests {
         // 90° / 270° rotated caller swaps (probe.height, probe.width) before target_dimensions.
         assert_eq!(target_dimensions("original", 1080, 1920, false), (1080, 1920));
         assert_eq!(target_dimensions("original", 1080, 1920, true), (404, 720));
+    }
+
+    #[test]
+    fn parses_solid_backdrop_hex_color() {
+        assert_eq!(parse_hex_rgb("#1e293b"), [30, 41, 59]);
+        assert_eq!(parse_hex_rgb("invalid"), [15, 23, 42]);
+        let plan = ClipEditPlan {
+            backdrop_preset: "solid".to_string(),
+            backdrop_color: "#ff5500".to_string(),
+            ..ClipEditPlan::default()
+        };
+        assert_eq!(backdrop_colors_for_edits(&plan), Some(([255, 85, 0], [255, 85, 0])));
     }
 }

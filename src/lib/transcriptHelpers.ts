@@ -281,3 +281,32 @@ export function mergeAdjacentSegments(
   };
   return [...segments.slice(0, index), merged, ...segments.slice(index + 2)];
 }
+
+/**
+ * Format a ready-to-paste YouTube / LinkedIn description pack including title,
+ * notes summary, chapter timestamps, and hashtags generated from tags.
+ */
+export function buildYouTubePack(
+  title: string,
+  notes: string,
+  tags: string,
+  segments: TranscriptSegment[],
+): string {
+  const parts: string[] = [title.trim() || "Untitled Video"];
+  if (notes.trim()) {
+    parts.push("", notes.trim());
+  }
+  const chapters = buildChaptersText(segments);
+  if (chapters) {
+    parts.push("", "Chapters:", chapters);
+  }
+  const hashtags = tags
+    .split(",")
+    .map((t) => t.trim().toLowerCase().replace(/[^a-z0-9]+/g, ""))
+    .filter(Boolean)
+    .map((t) => `#${t}`);
+  if (hashtags.length > 0) {
+    parts.push("", hashtags.join(" "));
+  }
+  return `${parts.join("\n")}\n`;
+}

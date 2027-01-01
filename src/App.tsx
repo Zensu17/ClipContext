@@ -14,6 +14,7 @@ import { LibrarySetupModal } from "./components/LibrarySetupModal";
 import { RecorderPanel } from "./components/RecorderPanel";
 import { ShortcutSheet } from "./components/ShortcutSheet";
 import { RadixTooltip } from "./components/UiTooltip";
+import { WebLandingPage } from "./components/WebLandingPage";
 import { setAppLanguage } from "./i18n";
 import { startClipContextTour } from "./lib/tour";
 import { useEditorStore } from "./store/useEditorStore";
@@ -170,6 +171,9 @@ export function App() {
   const [draggingFile, setDraggingFile] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [webView, setWebView] = useState<"landing" | "playground">(() =>
+    inTauri ? "playground" : "landing",
+  );
   const [libraryStatus, setLibraryStatus] = useState<LibrarySetupStatus | null>(null);
   const [libraryModalOpen, setLibraryModalOpen] = useState(false);
   const [librarySaving, setLibrarySaving] = useState(false);
@@ -491,6 +495,7 @@ export function App() {
     let disposed = false;
     let unlisten: (() => void) | undefined;
     const supported = /\.(mp4|mkv|mov|webm|avi)$/i;
+    const supportedSub = /\.(srt|vtt)$/i;
 
     void getCurrentWindow()
       .onDragDropEvent((event) => {
@@ -501,10 +506,23 @@ export function App() {
         } else if (event.payload.type === "drop") {
           setDraggingFile(false);
           const videoPath = event.payload.paths.find((p) => supported.test(p));
+          const subPath = event.payload.paths.find((p) => supportedSub.test(p));
           if (videoPath) {
             void handleImportVideoPath(videoPath);
+          } else if (subPath) {
+            const active = selectedClipRef.current;
+            if (!active) {
+              toast.info("Open a clip first to drop an .srt/.vtt subtitle file.");
+            } else {
+              void importSrt(active.id, subPath)
+                .then((updated) => {
+                  setSelectedClip(updated);
+                  toast.success("Imported subtitles from dropped file.");
+                })
+                .catch((err) => toast.error(String(err)));
+            }
           } else {
-            toast.info("Drop a video file (.mp4, .mkv, .mov, .webm, or .avi).");
+            toast.info("Drop a video (.mp4, .mkv, .mov, .webm, .avi) or subtitle (.srt, .vtt) file.");
           }
         }
       })
@@ -540,6 +558,7 @@ export function App() {
   useEffect(() => {
     if (inTauri) return;
     const supported = /\.(mp4|mkv|mov|webm|avi)$/i;
+    const supportedSub = /\.(srt|vtt)$/i;
     const onDragOver = (e: DragEvent) => {
       if (!e.dataTransfer?.types.includes("Files")) return;
       e.preventDefault();
@@ -551,11 +570,42 @@ export function App() {
     const onDrop = (e: DragEvent) => {
       e.preventDefault();
       setDraggingFile(false);
-      const file = Array.from(e.dataTransfer?.files ?? []).find((f) => supported.test(f.name));
-      if (file) {
-        void handleImportBrowserFile(file);
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      const videoFile = files.find((f) => supported.test(f.name));
+      const subFile = files.find((f) => supportedSub.test(f.name));
+      if (videoFile) {
+        setWebView("playground");
+        void handleImportBrowserFile(videoFile);
+      } else if (subFile) {
+        const active = selectedClipRef.current;
+        if (!active) {
+          toast.info("Open a clip first to drop an .srt/.vtt subtitle file.");
+        } else {
+          void subFile.text().then((raw) => {
+            const parsed = parseSrtText(raw);
+            if (parsed.length === 0) {
+              toast.error("No valid captions found in dropped subtitle file.");
+              return;
+            }
+            const now = new Date().toISOString();
+            setWebClips((prev) =>
+              prev.map((c) =>
+                c.id === active.id
+                  ? {
+                      ...c,
+                      transcript_segments: parsed,
+                      transcript_text: parsed.map((s) => s.text).join(" "),
+                      transcript_status: "manual",
+                      updated_at: now,
+                    }
+                  : c,
+              ),
+            );
+            toast.success(`Imported ${parsed.length} captions from dropped file.`);
+          });
+        }
       } else {
-        toast.info("Drop a video file (.mp4, .mkv, .mov, .webm, or .avi).");
+        toast.info("Drop a video (.mp4, .mkv, .mov, .webm, .avi) or subtitle (.srt, .vtt) file.");
       }
     };
     window.addEventListener("dragover", onDragOver);
@@ -1011,6 +1061,24 @@ export function App() {
     />
   );
 
+  if (!inTauri && webView === "landing") {
+    return (
+      <RadixTooltip.Provider delayDuration={300}>
+        <MotionConfig reducedMotion="user">
+          <WebLandingPage
+            theme={theme}
+            onToggleTheme={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+            onLaunchPlayground={(openDemo) => {
+              setWebView("playground");
+              if (openDemo) handleLaunchDemo();
+            }}
+          />
+          <Toaster theme={theme} position="bottom-right" richColors closeButton />
+        </MotionConfig>
+      </RadixTooltip.Provider>
+    );
+  }
+
   return (
     <RadixTooltip.Provider delayDuration={300}>
     <MotionConfig reducedMotion={env?.effective.reduced_effects ? "always" : "user"}>
@@ -1050,6 +1118,13 @@ export function App() {
           >
             <span>{t("playground.banner")}</span>
             <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setWebView("landing")}
+                className="control-surface min-h-[28px] px-2.5 text-[11px] font-medium"
+              >
+                ← Overview
+              </button>
               <button
                 type="button"
                 onClick={handleLaunchDemo}

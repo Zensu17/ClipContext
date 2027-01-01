@@ -61,12 +61,14 @@ export interface ClipEditPlan {
   markers?: TimelineMarker[];
   backdrop_preset?:
     | "none"
+    | "solid"
     | "sunset_amber"
     | "ocean_slate"
     | "midnight_carbon"
     | "emerald_mint"
     | "violet_aurora"
     | "warm_paper";
+  backdrop_color?: string;
   backdrop_padding?: number;
   backdrop_radius?: number;
   zoom_keyframes?: ZoomKeyframe[];

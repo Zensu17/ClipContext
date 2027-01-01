@@ -1,6 +1,6 @@
 [package]
 name = "clipcontext"
-version = "0.1.0"
+version = "1.0.0"
 description = "Local-first desktop screen and voice capture workbench with transcript export and MCP bridge"
 edition = "2021"
 

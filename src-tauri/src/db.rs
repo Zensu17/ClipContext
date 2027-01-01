@@ -79,6 +79,7 @@ pub struct ClipEditPlan {
     pub mute_audio: bool,
     pub markers: Vec<TimelineMarker>,
     pub backdrop_preset: String,
+    pub backdrop_color: String,
     pub backdrop_padding: u8,
     pub backdrop_radius: u8,
     pub zoom_keyframes: Vec<ZoomKeyframe>,
@@ -107,6 +108,7 @@ impl Default for ClipEditPlan {
             mute_audio: false,
             markers: Vec::new(),
             backdrop_preset: "none".to_string(),
+            backdrop_color: "#0f172a".to_string(),
             backdrop_padding: 8,
             backdrop_radius: 16,
             zoom_keyframes: Vec::new(),
@@ -807,6 +809,7 @@ mod tests {
                 label: "Key moment".to_string(),
             }],
             backdrop_preset: "ocean_slate".to_string(),
+            backdrop_color: "#0f172a".to_string(),
             backdrop_padding: 8,
             backdrop_radius: 16,
             zoom_keyframes: vec![ZoomKeyframe {

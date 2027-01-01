@@ -34,6 +34,7 @@ import {
   buildCssVideoFilter,
   buildCssVideoTransform,
   getBackdropPreset,
+  resolveBackdropBackground,
 } from "../lib/videoFilters";
 import { useEditorStore } from "../store/useEditorStore";
 import { StudioSlider } from "./StudioControls";
@@ -863,6 +864,7 @@ export function VideoStage({
           : "top-2.5 right-2.5";
 
   const backdropMeta = getBackdropPreset(edits.backdrop_preset);
+  const backdropCssBg = resolveBackdropBackground(edits.backdrop_preset, edits.backdrop_color);
   const hasBackdrop = !compareOriginal && backdropMeta.id !== "none";
   const backdropPadPct = Math.max(0, Math.min(20, edits.backdrop_padding ?? 8));
   const backdropRadiusPx = Math.max(0, Math.min(32, edits.backdrop_radius ?? 16));
@@ -1018,7 +1020,7 @@ export function VideoStage({
           style={{
             ...aspectClassStyle,
             backgroundColor: "#060606",
-            background: hasBackdrop ? backdropMeta.cssGradient : "#060606",
+            background: hasBackdrop ? backdropCssBg : "#060606",
             padding: hasBackdrop ? `${backdropPadPct}%` : 0,
             borderColor: drawingBlur ? "var(--accent)" : "rgba(255,255,255,0.08)",
           }}

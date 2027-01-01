@@ -1,110 +1,91 @@
-# ClipContext
+# ClipContext `v1.0`
 
-Local-first Windows desktop screen/voice recorder, animated subtitle studio, non-destructive video editor, **Interactive Web Playground**, and **MCP server (11 tools)** built for **both humans and AI coding agents**.
+**Local-first Windows desktop screen/voice recorder, animated subtitle studio, non-destructive video editor, interactive Web Playground, and modular 11-tool MCP Plugin built for both humans and AI coding agents.**
 
-Everything stays local on your machine with no mandatory cloud uploads: SQLite FTS5 full-text search, FFmpeg encoding (`h264_nvenc` / `h264_qsv` / `h264_amf` / `libx264`), offline `faster-whisper` transcription with an in-app Model Manager, optional BYOK **AI Subtitle Assistant** (Groq free tier, OpenAI, Gemini, or local Ollama), animated `.ass` subtitle burn-in, and a stdio MCP server.
+- **Live Web Showcase & Playground:** [https://zensu17.github.io/ClipContext/](https://zensu17.github.io/ClipContext/)
+- **Windows v1.0 Installer (`.exe` / `.msi`):** [GitHub Releases](https://github.com/Zensu17/ClipContext/releases)
+- **Repository:** [https://github.com/Zensu17/ClipContext](https://github.com/Zensu17/ClipContext)
+
+Everything runs locally on your machine with no mandatory cloud uploads or watermarks: SQLite FTS5 full-text search, FFmpeg encoding (`h264_nvenc` / `h264_qsv` / `h264_amf` / `libx264`), offline `faster-whisper` transcription with an in-app Model Manager, optional BYOK **AI Subtitle Assistant** (Groq free tier, OpenAI, Gemini, or local Ollama), animated `.ass` subtitle burn-in, and a stdio MCP server / Antigravity Plugin.
 
 ---
 
-## Distribution & How Users Run ClipContext
+## Modular Setup — Choose Only What You Need
 
-| Mode | Best For | Size | How to Get It |
-|---|---|---|---|
-| **Windows Desktop App** (`.exe` / `.msi`) | Full screen recording, offline Whisper STT, FFmpeg MP4 export, Screen Studio Backdrop | ~10–15 MB installer | Download from **GitHub Releases** (auto-built by `.github/workflows/release.yml` when you push a `v*.*.*` tag) |
-| **Interactive Web Playground** | Instant browser preview — demo clip, local `.mp4`/`.webm`/`.srt` import, 18 subtitle presets, client `.ass`/`.srt`/`.vtt` export | ~200 kB gzip | Deploy `dist/` to **GitHub Pages** (auto-built by `.github/workflows/deploy-web.yml`) or run `npm run dev` |
-| **MCP Server (11 tools)** | AI coding agents (Cursor, Claude Desktop, Windsurf, Antigravity) | Lightweight Node 24 stdio server | Point your MCP client to `mcp-server/dist/index.js` |
+| Option | Best For | How to Install / Use |
+|---|---|---|
+| **Web Only** | Try ClipContext instantly with 0 install | Open [Web Playground](https://zensu17.github.io/ClipContext/) — includes Demo Clip, local `.mp4`/`.webm`/`.srt`/`.vtt` drag-drop, editing, & subtitle export |
+| **Desktop App** | Full screen recording, offline Whisper STT, FFmpeg MP4 export, Screen Studio Backdrop, Auto-Zoom | Download `.exe` / `.msi` from [GitHub Releases](https://github.com/Zensu17/ClipContext/releases) (no Node.js or Rust required) |
+| **MCP Server Only** | Attach 11 ClipContext tools to Cursor, Claude Desktop, Windsurf, or Antigravity | Run `powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Mode mcp` |
+| **AI Agent Plugin** | One-bundle Antigravity plugin (11 MCP tools + `clipcontext-studio` skill + rules, toggleable on/off) | Run `powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Mode plugin` |
+| **All-in-One** | Desktop App + AI Agent Plugin synced to the same local SQLite library | Install the Windows `.exe`/`.msi` **and** run `scripts/install.ps1 -Mode plugin` |
 
-> **Why not `.apk`?** ClipContext is a Windows desktop video/screen-capture studio built on Tauri v2, DirectShow, FFmpeg, and optional CUDA acceleration — so end users download the **Windows Installer (`.exe` / `.msi`)** from GitHub Releases rather than an Android `.apk`.
-
-> **Why is my local folder > 5 GB?** `src-tauri/target/` holds Rust debug build cache (~5.4 GB) and is **ignored by Git**. The actual source code + `.git` repository is only **~1.6 MB**. You can free that disk space anytime with `npm run clean:rust`.
+To uninstall the plugin or MCP entry anytime:
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/install.ps1 -Mode uninstall
+```
 
 ---
 
 ## Local Library Directory (First-Launch Setup)
 
-On first launch, ClipContext asks you where to create your **Local Library Directory** (default `%LOCALAPPDATA%\ClipContext`, or any custom drive such as `D:\ClipContextData`), and you can change it anytime in **Settings → System Info → Change Folder**.
+On first launch, ClipContext asks where to store your local library (default `%LOCALAPPDATA%\ClipContext`, or any custom drive like `D:\ClipContextData`), changeable anytime in **Settings → System Info → Change Folder**.
 
 Inside that folder:
 - `clips/` — screen recordings and imported video files
-- `exports/` — rendered MP4 videos and exported subtitle files (`.ass`, `.srt`, `.vtt`)
+- `exports/` — rendered MP4 videos and subtitle files (`.ass`, `.srt`, `.vtt`)
 - `markdown/` — synced `.md` context notes & transcripts for AI agents
 - `thumbs/` — clip preview thumbnails
-- `clipcontext.db` — SQLite FTS5 full-text search database and cached performance settings
+- `clipcontext.db` — SQLite FTS5 full-text search database and cached hardware profile
 
 ---
 
-## Key Features (v3.0 + Fase D1)
+## Key Features (`v1.0.0`)
 
-### 1. Capture, Import & Home Dashboard
-- Click the **ClipContext** logo in the header anytime to return to the Home Dashboard.
-- Record screen + mic directly (auto-selects first available microphone), import videos, or drag & drop `.mp4`, `.mkv`, `.mov`, `.webm`, or `.avi`.
-- Built-in **Feature Guide** modal + inline `?` help tooltips explaining every tool in plain English and Bahasa Indonesia (`EN · English` / `ID · Indonesia` switcher in header and Settings).
+### 1. Web Landing Showcase & Interactive Playground
+- Dedicated **Product Overview** landing page (EN/ID, Dark/Light) with an interactive live subtitle preset preview and modular install picker.
+- Switch seamlessly between **Overview** and the **Interactive Web Playground** (drag & drop `.mp4`/`.webm`/`.srt`/`.vtt`).
 
 ### 2. Local Whisper + AI Subtitle Assistant (**Transcript** tab)
-- **Local Whisper (Free & Offline):** 15+ languages, hardware-aware (`Eco` / `Balanced` / `Studio`, CUDA optional with CPU `int8` fallback), and an **In-App Whisper Model Manager** (`tiny`, `base`, `small`, `medium`, `large-v3-turbo`) in Settings to download, switch, or delete cached models.
-- **Auto Technical Glossary:** automatically extracts acronyms, CamelCase, tags, and proper nouns from your clip title, tags, and notes — no manual typing required (manual overrides tucked cleanly inside **Advanced Context**).
-- **AI Cloud Sub (Optional BYOK):** extracts lightweight 16 kHz mono MP3 audio and transcribes via **Groq (`whisper-large-v3-turbo` — fast free tier)** or **OpenAI (`whisper-1`)**, great for low-end laptops without Python/CUDA.
-- **1-Click AI Polish, Translate & Bilingual Dual-Subtitles:** fix punctuation/technical terms or translate captions (English, Indonesian, Japanese, Korean, Spanish) with an optional **Bilingual (Keep Original)** toggle — plus a **Free (No API Key)** Copy Prompt → Paste JSON workflow.
-- **Subtitle Quality Checker:** automatically flags overlapping timestamps, long lines, and fast reading speeds with a 1-click **Fix All** button.
-- **Text-Based Video Editing:** click the **scissors icon** on any transcript line to cut that moment from the video (click again to restore), synced with timeline Undo/Redo (`Ctrl+Z` / `Ctrl+Y`).
-- Utilities: **Delete All** (with confirm), **Shift Timestamps (`-0.5s` / `+0.5s`)**, **Merge with Next**, **Unsaved** badge, **Auto-Split**, **Clean Fillers**, **Find & Replace**, **YT Chapters**, **Import `.srt`**.
+- **Local Whisper (Free & Offline):** 15+ languages, hardware-aware (`Eco` / `Balanced` / `Studio`, CUDA optional with CPU `int8` fallback), and an **In-App Whisper Model Manager** (`tiny`, `base`, `small`, `medium`, `large-v3-turbo`).
+- **Auto Technical Glossary:** automatically extracts acronyms, CamelCase, tags, and proper nouns from clip title, tags, and notes.
+- **AI Cloud Sub (Optional BYOK):** lightweight 16 kHz mono MP3 audio extracted for **Groq (`whisper-large-v3-turbo`)** or **OpenAI (`whisper-1`)**.
+- **1-Click AI Polish, Translate & Bilingual Dual-Subtitles:** fix punctuation/terms or translate (with optional **Bilingual — Keep Original**) using Groq, OpenAI, Gemini, or local **Ollama** — plus a **Free (No API Key)** Copy Prompt → Paste JSON workflow.
+- **Subtitle Quality Checker:** detects long lines, fast reading speeds, and overlapping timestamps with 1-click **Fix All**.
+- **Text-Based Video Editing:** cut/restore video moments straight from transcript rows (synced with timeline Undo/Redo).
+- Utilities: **Delete All** (confirm dialog), **Shift Timestamps (`-0.5s` / `+0.5s`)**, **Merge with Next**, **Unsaved** badge, **Auto-Split**, **Clean Fillers**, **Find & Replace**, **YT Chapters**, **Drag-Drop `.srt`/`.vtt`**.
 
 ### 3. Subtitle Style Studio (**Subtitle Style** tab)
 - **18 studio presets** (`All`, `Viral`, `Boxed`, `Minimal`, `Dev`), **16 fonts**, and **7 ASS animations** (`none`, `fade`, `pop`, `slide_up`, `karaoke`, `word_highlight`, `word_reveal`).
-- Live side-by-side preview matching `PlayResY=1080` scale; drag captions vertically directly on the stage.
+- Live preview scaled accurately to `PlayResY=1080`; drag captions vertically right on the stage.
 
 ### 4. Non-Destructive Video Editor (**Video Edit** tab & Timeline)
-- **Screen Studio Backdrop:** 7 studio presets (`Off`, `Sunset`, `Ocean`, `Carbon`, `Emerald`, `Aurora`, `Paper`) with adjustable **Padding (`%`)** and **Corner Radius (`px`)**, live CSS preview, and fast native FFmpeg render (static PPM gradient + PGM anti-aliased rounded mask).
-- **Auto-Zoom / Spotlight Keyframes:** add smooth `1.25x–2.0x` zoom-in moments focused on any screen corner or center (`crop` + `scale` + `overlay` in native FFmpeg).
-- **Interactive Waveform Timeline:** time ruler ticks, **Auto-Zoom** visual track, click/scrub preview, Zoom (`1x`–`6x` or `Ctrl + Scroll`), **Split (`S`)**, **Trim Start (`I`)**, **Trim End (`O`)**, **Bookmark Markers (`M`)** with prev/next jump, Undo/Redo, and amber `Unsaved changes` indicator (auto-saved on export).
-- **Auto-Remove Silence**, **Aspect Ratio & Framing** (`original`, `16:9`, `9:16`, `1:1`, `4:5` with `blur_bg` or `crop_center`), **Speed (`0.75x`–`2x`)**, **Studio Voice Polish**, and **Privacy Blur Boxes**.
-- **More Video Polish (accordion):** 7 Color Grading presets + Brightness/Contrast/Saturation, Flip Horizontal, Rotate (`0°/90°/180°/270°`, properly swapping ASS dimensions), Audio Gain (`-12dB` to `+12dB`), Mute Audio, Fade In/Out, and Brand Watermark.
-- **Fixed Fullscreen Preview:** fills the screen proportionally (`F` or double-click) with **Loop Playback**, **Social Safe-Zone Guide (`9:16`/`16:9`)**, **Compare Original**, rotated PNG frame snapshot, volume slider, and live Skip Cuts.
+- **Screen Studio Backdrop:** `Off`, **Custom Solid Brand Color** (hex color picker), plus 6 studio gradients (`Sunset`, `Ocean`, `Carbon`, `Emerald`, `Aurora`, `Paper`) with **Padding (`%`)** and **Corner Radius (`px`)**, rendered fast in native FFmpeg (static PPM + anti-aliased PGM rounded mask).
+- **Auto-Zoom / Spotlight Keyframes:** smooth `1.25x–2.0x` zoom-in moments focused on any screen corner or center (`crop` + `scale` + `overlay` in native FFmpeg).
+- **Interactive Waveform Timeline:** time ruler ticks, **Auto-Zoom** visual track, click/scrub preview, Zoom (`1x`–`6x` or `Ctrl + Scroll`), **Split (`S`)**, **Trim Start (`I`)**, **Trim End (`O`)**, **Bookmark Markers (`M`)** with prev/next jump, Undo/Redo, and `Unsaved changes` indicator (auto-saved on export).
+- **Auto-Remove Silence**, **Aspect Ratio & Framing** (`original`, `16:9`, `9:16`, `1:1`, `4:5`), **Speed (`0.75x`–`2x`)**, **Studio Voice Polish**, **Privacy Blur Boxes**, **Color Grading**, **Flip/Rotate** (with rotated ASS dimensions), **Audio Gain / Mute**, **Fade In/Out**, and **Watermark**.
+- **Fullscreen Preview (`F` or double-click):** proportional fullscreen with **Loop Playback**, **Social Safe-Zone Guide (`9:16`/`16:9`)**, **Compare Original**, rotated PNG frame snapshot, and live Skip Cuts.
 
-### 5. Export & AI Agent Context (**Export** & **Notes & AI** tabs)
-- **Saved Studio Recipes:** apply built-in recipes (`TikTok Dev Short`, `Screen Studio Demo`, `Clean YouTube Tutorial`) or save your own custom look (aspect ratio + backdrop + color grade + subtitle style) for 1-click reuse.
-- **Export Pre-Flight Summary:** preview final duration (after cuts & speed), estimated file size, aspect ratio, and active effects before rendering.
-- Quick presets for **TikTok / Reels / Shorts (9:16)**, **YouTube / Demo (16:9)**, and **Ready for AI Agent**.
-- **MP4 Export** with live progress & cancel, plus **`.ass` / `.srt` / `.vtt` export** automatically remapped for timeline cuts, speed, aspect ratio, and rotation.
-- **AI Auto-Fill Notes & Tags** in the `Notes & AI` tab.
-
----
-
-## For AI Agents — MCP Server v2 (11 Tools)
-
-Configure your MCP client (Claude Desktop, Cursor, Windsurf, Antigravity):
-
-```json
-{
-  "mcpServers": {
-    "clipcontext": {
-      "command": "node",
-      "args": ["--no-warnings", "D:/Code/ClipContext/mcp-server/dist/index.js"],
-      "env": {
-        "CLIPCONTEXT_DATA_DIR": "C:/Users/<YOU>/AppData/Local/ClipContext"
-      }
-    }
-  }
-}
-```
-
-- **Read (5):** `list_clips`, `search_clips`, `get_clip_transcript`, `get_clip_markdown`, `get_clip_edit_state`
-- **Edit (4):** `update_clip_metadata`, `update_clip_transcript`, `apply_subtitle_preset` (synced live into Desktop UI), `set_video_edits` (includes `backdrop_preset`, `backdrop_padding`, `backdrop_radius`, color grading, fades, orientation, watermark, audio gain, markers)
-- **Media (2):** `detect_clip_silence`, `export_clip_media`
+### 5. Export, Recipes & AI Agent Context (**Export** & **Notes & AI** tabs)
+- **Saved Studio Recipes:** 3 built-in recipes (`TikTok Dev Short`, `Screen Studio Demo`, `Clean YouTube Tutorial`) + save/delete custom recipes.
+- **Export Pre-Flight Summary:** final duration, estimated file size, aspect ratio, and active effects before rendering.
+- **1-Click `Copy YouTube Pack`:** title + notes + chapters + hashtags ready to paste.
+- **MP4 Export** with live progress & cancel, plus remapped **`.ass` / `.srt` / `.vtt`** export.
+- **AI Auto-Fill Notes & Tags** in `Notes & AI`.
 
 ---
 
-## Development & Release Commands
+## Development & Publishing Releases
 
 ```powershell
 # Desktop app (root directory)
 npm install
 npm run tauri dev
 
-# Web Playground
+# Web Showcase & Playground
 npm run dev
 
-# Run tests & production build
+# Run tests & build
 npm test
 npm run build
 
@@ -122,14 +103,15 @@ npm run build
 npm test
 ```
 
-### Publishing a Release on GitHub
-1. Push your repository to GitHub (only ~1.6 MB; `target/` and `node_modules/` are ignored).
-2. Create and push a version tag:
+### GitHub Release Checklist
+1. On GitHub, enable **Settings → Actions → General → Workflow permissions → Read and write permissions** (required so `GITHUB_TOKEN` can publish releases).
+2. Enable **Settings → Pages → Source: GitHub Actions**.
+3. Push a fresh tag to trigger a new installer build:
    ```powershell
-   git tag v1.0.0
-   git push origin main --tags
+   git push origin main
+   git tag -fa v1.0.0 -m "ClipContext v1.0.0"
+   git push origin v1.0.0 --force
    ```
-3. GitHub Actions automatically builds the Windows **`.exe` & `.msi`** installer under **Releases** and deploys the **Web Playground** to **GitHub Pages** (enable *Settings → Pages → Source: GitHub Actions*).
 
 ---
 
@@ -140,7 +122,9 @@ npm test
 | `Space` | Play / Pause |
 | `J` / `L` or `←` / `→` | Seek -5s / +5s |
 | `S` | Split clip at playhead |
+| `I` / `O` | Trim start before / end after playhead |
 | `M` | Add bookmark marker |
+| `F` | Toggle fullscreen preview |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo timeline edits |
 | `Ctrl+K` | Open Command Palette |
 | `?` | Open Keyboard Shortcuts sheet |
