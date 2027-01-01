@@ -24,6 +24,7 @@ export function resolveAssetUrl(filePath: string | null): string | null {
   if (
     filePath.startsWith("blob:") ||
     filePath.startsWith("data:") ||
+    filePath.startsWith("./") ||
     filePath.startsWith("http://") ||
     filePath.startsWith("https://") ||
     filePath.startsWith("web-demo://")

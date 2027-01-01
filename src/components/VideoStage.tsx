@@ -309,11 +309,23 @@ const CaptionOverlay = memo(function CaptionOverlay({
           animate: { opacity: 1, scale: 1 },
           transition: { type: "spring" as const, duration: 0.24, bounce: 0.22 },
         };
+      case "bounce_pop":
+        return {
+          initial: { opacity: 0, scale: 0.78 },
+          animate: { opacity: 1, scale: [0.78, 1.08, 1] },
+          transition: { duration: 0.28, times: [0, 0.6, 1], ease },
+        };
       case "slide_up":
         return {
           initial: { opacity: 0, y: subtitleStyle.position === "top" ? -10 : 10 },
           animate: { opacity: 1, y: 0 },
           transition: { duration: 0.16, ease },
+        };
+      case "glow_pulse":
+        return {
+          initial: { opacity: 0.35, scale: 0.97 },
+          animate: { opacity: 1, scale: 1 },
+          transition: { duration: 0.2, ease },
         };
       default:
         return {
@@ -379,14 +391,20 @@ const CaptionOverlay = memo(function CaptionOverlay({
             {line.map((w, wordIdx) => {
               const state = activeWordKey(w.start_ms, w.end_ms);
               const isRevealHidden =
-                subtitleStyle.animation === "word_reveal" && state === "future";
+                (subtitleStyle.animation === "word_reveal" ||
+                  subtitleStyle.animation === "typewriter") &&
+                state === "future";
               const isWordHighlight =
                 subtitleStyle.animation === "word_highlight" && state === "active";
               const isKaraokeLit =
                 subtitleStyle.animation === "karaoke" &&
                 (state === "active" || state === "past");
               const isRevealPop =
-                subtitleStyle.animation === "word_reveal" && state === "active";
+                (subtitleStyle.animation === "word_reveal" ||
+                  subtitleStyle.animation === "typewriter") &&
+                state === "active";
+              const isGlowActive =
+                subtitleStyle.animation === "glow_pulse" && state === "active";
 
               return (
                 <span
@@ -395,14 +413,17 @@ const CaptionOverlay = memo(function CaptionOverlay({
                   style={{
                     opacity: isRevealHidden ? 0 : 1,
                     color:
-                      isWordHighlight || isKaraokeLit || isRevealPop
+                      isWordHighlight || isKaraokeLit || isRevealPop || isGlowActive
                         ? subtitleStyle.highlight_color
                         : undefined,
+                    textShadow: isGlowActive
+                      ? `0 0 12px ${subtitleStyle.highlight_color}, 0 0 22px ${subtitleStyle.highlight_color}66`
+                      : undefined,
                     transformOrigin: "center bottom",
                     transform: isWordHighlight
                       ? "scale(1.07)"
-                      : isRevealPop
-                        ? "scale(1.04)"
+                      : isRevealPop || isGlowActive
+                        ? "scale(1.05)"
                         : "scale(1)",
                   }}
                 >

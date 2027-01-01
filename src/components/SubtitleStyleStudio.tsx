@@ -21,7 +21,7 @@ const TEXT_SWATCHES = ["#FFFFFF", "#F2EFE9", "#FFE600", "#1B1917"];
 const HIGHLIGHT_SWATCHES = ["#FFD400", "#22D3EE", "#FF6B3D", "#34D399", "#FBBF24", "#FFFFFF"];
 
 const CATEGORY_CHIPS: Array<{ id: SubtitlePresetCategory; label: string }> = [
-  { id: "all", label: "All (18)" },
+  { id: "all", label: "All (24)" },
   { id: "viral", label: "Viral" },
   { id: "boxed", label: "Boxed" },
   { id: "minimal", label: "Minimal" },

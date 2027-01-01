@@ -239,16 +239,25 @@ export type SubtitlePresetId =
   | "apple_minimal"
   | "comic_punch"
   | "ocean_wave"
-  | "mono_terminal";
+  | "mono_terminal"
+  | "kinetic_lime"
+  | "glass_frost"
+  | "netflix_crisp"
+  | "gold_luxury"
+  | "retro_arcade"
+  | "rose_creator";
 
 export type SubtitleAnimationId =
   | "none"
   | "fade"
   | "pop"
+  | "bounce_pop"
   | "slide_up"
   | "karaoke"
   | "word_highlight"
-  | "word_reveal";
+  | "word_reveal"
+  | "typewriter"
+  | "glow_pulse";
 
 export interface SubtitleStyle {
   preset: SubtitlePresetId;

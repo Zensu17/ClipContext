@@ -11,6 +11,8 @@ media/
 *.db-wal
 *.db-shm
 *.mp4
+!public/clipcontext-intro.mp4
+!public/demo-clip.mp4
 *.mkv
 *.mov
 *.webm

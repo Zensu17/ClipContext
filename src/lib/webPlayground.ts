@@ -7,6 +7,7 @@ import {
 import { resolveSegmentWords } from "./subtitlePresets";
 
 export const WEB_DEMO_URL = "web-demo://studio";
+export const DEMO_VIDEO_PATH = "./demo-clip.mp4";
 export const DEMO_CLIP_ID = "demo-clip-1";
 const MAX_WAVEFORM_DECODE_BYTES = 80 * 1024 * 1024;
 
@@ -15,33 +16,33 @@ const webWaveformMap = new Map<string, number[]>();
 const DEMO_SEGMENTS_RAW: Array<{ start_ms: number; end_ms: number; text: string }> = [
   {
     start_ms: 150,
-    end_ms: 2650,
-    text: "Welcome to ClipContext interactive web playground.",
+    end_ms: 2350,
+    text: "Welcome to ClipContext web playground.",
   },
   {
     start_ms: 2850,
-    end_ms: 5350,
-    text: "Try switching between 18 animated subtitle presets.",
+    end_ms: 5300,
+    text: "Switch twenty-four animated subtitle presets.",
   },
   {
     start_ms: 5550,
-    end_ms: 8100,
-    text: "Press S on the timeline to split and skip dead pauses.",
+    end_ms: 7600,
+    text: "Press S to split and skip pauses.",
   },
   {
     start_ms: 8300,
-    end_ms: 10850,
-    text: "Switch aspect ratio to 9:16 for Reels, Shorts, or TikTok.",
+    end_ms: 10450,
+    text: "Switch to nine sixteen for Shorts.",
   },
   {
     start_ms: 11050,
-    end_ms: 13450,
-    text: "Draw privacy blur boxes to hide API keys and tokens.",
+    end_ms: 13250,
+    text: "Blur private API keys and tokens.",
   },
   {
     start_ms: 13650,
-    end_ms: 15800,
-    text: "Export styled .ass or .srt files, or copy context for AI.",
+    end_ms: 15950,
+    text: "Export subtitles, or copy for AI.",
   },
 ];
 
@@ -87,7 +88,7 @@ export function createDemoClip(): ClipRecord {
     updated_at: now,
     notes:
       "Interactive browser demo clip.\n\n- Test live caption animations & drag vertical subtitle position.\n- Split the timeline (S) and remove a section to see live cut-skipping.\n- Import your own .mp4/.webm video or .srt file directly in the browser.\n- Copy this structured context for AI coding agents via Copy for AI.",
-    file_path: WEB_DEMO_URL,
+    file_path: DEMO_VIDEO_PATH,
     markdown_path: null,
     transcript_text: segments.map((s) => s.text).join(" "),
     transcript_segments: segments,

@@ -1,7 +1,6 @@
 import {
   BookOpen,
   FolderUp,
-  HelpCircle,
   Menu,
   Moon,
   PanelLeftClose,
@@ -13,7 +12,6 @@ import {
   Video,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { setAppLanguage } from "../i18n";
 import { formatDuration } from "../lib/format";
 import type { EffectiveRuntimeConfig } from "../types/clip";
 import { BrandMark } from "./BrandMark";
@@ -61,7 +59,6 @@ export function HeaderBar({
   onImportVideo,
   onOpenEnvironment,
   onOpenCommand,
-  onStartTour,
   onOpenGuide,
 }: HeaderBarProps) {
   const { t, i18n } = useTranslation();
@@ -195,28 +192,17 @@ export function HeaderBar({
         </UiTooltip>
 
         {onOpenGuide && (
-          <UiTooltip label={isId ? "Panduan Fitur Lengkap" : "Full Feature Guide"}>
+          <UiTooltip label={isId ? "Panduan Fitur & Tur Interaktif" : "Feature Guide & Interactive Tour"}>
             <button
               type="button"
               onClick={onOpenGuide}
               className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
             >
               <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden md:inline">{isId ? "Panduan Fitur" : "Guide"}</span>
+              <span className="hidden md:inline">{isId ? "Panduan" : "Guide"}</span>
             </button>
           </UiTooltip>
         )}
-
-        <UiTooltip label={t("header.tourTooltip")}>
-          <button
-            type="button"
-            onClick={onStartTour}
-            className="control-surface flex min-h-[36px] items-center gap-1.5 px-2.5 text-xs font-medium"
-          >
-            <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden xl:inline">{t("header.tour")}</span>
-          </button>
-        </UiTooltip>
 
         <UiTooltip label={settingsTooltipText}>
           <button
@@ -235,18 +221,6 @@ export function HeaderBar({
               />
             )}
           </button>
-        </UiTooltip>
-
-        <UiTooltip label={isId ? "Bahasa Aplikasi" : "Application Language"}>
-          <select
-            aria-label={isId ? "Pilih bahasa aplikasi" : "Select application language"}
-            value={isId ? "id" : "en"}
-            onChange={(e) => setAppLanguage(e.target.value === "id" ? "id" : "en")}
-            className="field-input min-h-[36px] cursor-pointer px-2 text-xs font-medium"
-          >
-            <option value="en">EN · English</option>
-            <option value="id">ID · Indonesia</option>
-          </select>
         </UiTooltip>
 
         <UiTooltip label={theme === "dark" ? t("header.themeLight") : t("header.themeDark")}>

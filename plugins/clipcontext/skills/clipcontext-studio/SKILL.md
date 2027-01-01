@@ -19,7 +19,7 @@ Use this skill whenever the user wants to search, read, proofread, trim, style, 
 ### Edit Tools (4)
 - `update_clip_metadata` (`clip_id`, `title?`, `notes?`, `tags?`) — Syncs SQLite FTS5 and Markdown.
 - `update_clip_transcript` (`clip_id`, `segments`) — Replaces segments while syncing FTS5 and Markdown.
-- `apply_subtitle_preset` (`clip_id`, `preset_id`) — Writes `<clip_id>.subtitle-style.json` sidecar (18 presets, live-synced to desktop UI on focus).
+- `apply_subtitle_preset` (`clip_id`, `preset_id`) — Writes `<clip_id>.subtitle-style.json` sidecar (24 presets, 22 fonts, 10 animations, live-synced to desktop UI on focus).
 - `set_video_edits` (`clip_id`, optional fields) — Updates `keep_ranges`, `aspect_ratio` (`original|16:9|9:16|1:1|4:5`), `crop_mode` (`blur_bg|crop_center`), `speed`, `voice_enhance`, `blur_regions`, `filter_preset`, `brightness`/`contrast`/`saturation`, `fade_in_sec`/`fade_out_sec`, `flip_h`, `rotate_deg`, `watermark_text`/`watermark_position`, `audio_gain_db`, `mute_audio`, `markers`, `backdrop_preset` (`none|solid|sunset_amber|ocean_slate|midnight_carbon|emerald_mint|violet_aurora|warm_paper`), `backdrop_color` (`#RRGGBB`), `backdrop_padding` (`0..20`), `backdrop_radius` (`0..32`), and `zoom_keyframes`.
 
 ### Media Tools (2)

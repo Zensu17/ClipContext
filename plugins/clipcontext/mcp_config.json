@@ -4,7 +4,7 @@
       "command": "node",
       "args": [
         "--no-warnings",
-        "D:/Code/ClipContext/mcp-server/dist/index.js"
+        "%LOCALAPPDATA%/ClipContext/mcp-server/dist/index.js"
       ]
     }
   }

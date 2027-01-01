@@ -325,6 +325,102 @@ fn preset_spec(name: &str) -> PresetSpec {
             base_lg: 44,
             default_uppercase: false,
         },
+        "kinetic_lime" => PresetSpec {
+            font_family: "Montserrat",
+            primary_hex: "#FFFFFF",
+            highlight_hex: "#A3E635",
+            outline_ass: "&H000B0D09",
+            back_ass: "&H80000000",
+            bold: -1,
+            border_style: 1,
+            outline: "4.0",
+            shadow: "2.0",
+            margin_h: 120,
+            base_sm: 40,
+            base_md: 48,
+            base_lg: 56,
+            default_uppercase: true,
+        },
+        "glass_frost" => PresetSpec {
+            font_family: "Outfit",
+            primary_hex: "#F8FAFC",
+            highlight_hex: "#38BDF8",
+            outline_ass: "&H442A170F",
+            back_ass: "&H442A170F",
+            bold: -1,
+            border_style: 3,
+            outline: "12",
+            shadow: "0",
+            margin_h: 130,
+            base_sm: 36,
+            base_md: 42,
+            base_lg: 48,
+            default_uppercase: false,
+        },
+        "netflix_crisp" => PresetSpec {
+            font_family: "Space Grotesk",
+            primary_hex: "#FFFFFF",
+            highlight_hex: "#FDE68A",
+            outline_ass: "&H00101010",
+            back_ass: "&H80000000",
+            bold: -1,
+            border_style: 1,
+            outline: "2.2",
+            shadow: "1.8",
+            margin_h: 160,
+            base_sm: 36,
+            base_md: 42,
+            base_lg: 48,
+            default_uppercase: false,
+        },
+        "gold_luxury" => PresetSpec {
+            font_family: "Playfair Display",
+            primary_hex: "#FEF3C7",
+            highlight_hex: "#F59E0B",
+            outline_ass: "&H00100E0B",
+            back_ass: "&H88000000",
+            bold: -1,
+            border_style: 1,
+            outline: "2.0",
+            shadow: "2.0",
+            margin_h: 160,
+            base_sm: 36,
+            base_md: 42,
+            base_lg: 50,
+            default_uppercase: false,
+        },
+        "retro_arcade" => PresetSpec {
+            font_family: "JetBrains Mono",
+            primary_hex: "#FDE68A",
+            highlight_hex: "#F43F5E",
+            outline_ass: "&H182A0A18",
+            back_ass: "&H182A0A18",
+            bold: -1,
+            border_style: 3,
+            outline: "12",
+            shadow: "0",
+            margin_h: 120,
+            base_sm: 34,
+            base_md: 40,
+            base_lg: 46,
+            default_uppercase: true,
+        },
+        "rose_creator" => PresetSpec {
+            font_family: "Poppins",
+            primary_hex: "#FFFFFF",
+            highlight_hex: "#FB7185",
+            outline_ass: "&H000E0918",
+            back_ass: "&H80000000",
+            bold: -1,
+            border_style: 1,
+            outline: "3.4",
+            shadow: "2.0",
+            margin_h: 130,
+            base_sm: 38,
+            base_md: 44,
+            base_lg: 52,
+            default_uppercase: false,
+        },
         _ => PresetSpec {
             font_family: "Segoe UI",
             primary_hex: "#FFFFFF",
@@ -895,6 +991,48 @@ pub fn format_ass_for_resolution(
                     format_ass_timestamp(seg_start),
                     format_ass_timestamp(seg_end),
                     text
+                ));
+            }
+            "bounce_pop" => {
+                let text = format_lines_plain(&lines, uppercase);
+                out.push_str(&format!(
+                    "Dialogue: 0,{},{},Default,,0,0,0,,{{\\fscx78\\fscy78\\t(0,110,\\fscx108\\fscy108)\\t(110,210,\\fscx100\\fscy100)}}{}\n",
+                    format_ass_timestamp(seg_start),
+                    format_ass_timestamp(seg_end),
+                    text
+                ));
+            }
+            "glow_pulse" => {
+                let text = format_lines_plain(&lines, uppercase);
+                out.push_str(&format!(
+                    "Dialogue: 0,{},{},Default,,0,0,0,,{{\\blur3\\t(0,180,\\blur0.8)\\1c{}\\t(0,240,\\1c{})}}{}\n",
+                    format_ass_timestamp(seg_start),
+                    format_ass_timestamp(seg_end),
+                    hi_ass,
+                    base_ass,
+                    text
+                ));
+            }
+            "typewriter" => {
+                let mut line_strings = Vec::with_capacity(lines.len());
+                for line in &lines {
+                    let mut parts = Vec::with_capacity(line.len());
+                    for lw in line {
+                        let offset = lw.start_ms.saturating_sub(seg_start);
+                        parts.push(format!(
+                            "{{\\alpha&HFF&\\t({},{},\\alpha&H00&)}}{}",
+                            offset,
+                            offset + 35,
+                            escape_ass_word(&lw.word, uppercase)
+                        ));
+                    }
+                    line_strings.push(parts.join(" "));
+                }
+                out.push_str(&format!(
+                    "Dialogue: 0,{},{},Default,,0,0,0,,{}\n",
+                    format_ass_timestamp(seg_start),
+                    format_ass_timestamp(seg_end),
+                    line_strings.join("\\N")
                 ));
             }
             "slide_up" => {

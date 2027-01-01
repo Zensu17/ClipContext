@@ -127,7 +127,7 @@ export function ClipWorkspace({
   isWebPlayground = false,
   onLaunchDemo,
 }: ClipWorkspaceProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [replayNonce, setReplayNonce] = useState(0);
 
@@ -707,10 +707,61 @@ export function ClipWorkspace({
 
               {activeTab === "notes" && (
                 <form onSubmit={handleSaveMeta} className="studio-card space-y-4 p-4">
+                  <div
+                    className="space-y-2 rounded-[8px] border p-3.5"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-canvas)",
+                    }}
+                  >
+                    <div className="flex items-center gap-2 text-xs font-semibold">
+                      <FileText className="h-4 w-4" style={{ color: "var(--accent)" }} aria-hidden="true" />
+                      {i18n.language.startsWith("id")
+                        ? "Apa guna tab Notes & AI?"
+                        : "What is the Notes & AI tab for?"}
+                    </div>
+                    <ul
+                      className="list-disc space-y-1 pl-5 text-xs leading-relaxed"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {i18n.language.startsWith("id") ? (
+                        <>
+                          <li>
+                            Menyimpan <strong>judul, tag, langkah reproduksi bug, &amp; ringkasan teknis</strong> untuk klip ini.
+                          </li>
+                          <li>
+                            Otomatis tersinkron ke file <strong>Markdown (.md)</strong> lokal dan terindeks di pencarian cepat <strong>Ctrl+K</strong> (SQLite FTS5).
+                          </li>
+                          <li>
+                            Menjadi konteks utama saat Anda klik <strong>Copy for AI</strong> atau saat AI agent (Cursor, Claude, Antigravity) membaca klip via <strong>11 MCP Tools</strong>.
+                          </li>
+                          <li>
+                            Gunakan <strong>AI Auto-Fill Notes &amp; Tags</strong> untuk menyusun draf catatan otomatis dari transkrip dalam 1 klik.
+                          </li>
+                        </>
+                      ) : (
+                        <>
+                          <li>
+                            Store <strong>title, tags, bug repro steps, and technical context</strong> for this recording.
+                          </li>
+                          <li>
+                            Automatically syncs to a local <strong>Markdown (.md)</strong> file and indexes into instant <strong>Ctrl+K</strong> SQLite FTS5 search.
+                          </li>
+                          <li>
+                            Powers <strong>Copy for AI</strong> and feeds AI coding agents (Cursor, Claude, Antigravity) through the <strong>11 MCP Tools</strong>.
+                          </li>
+                          <li>
+                            Click <strong>AI Auto-Fill Notes &amp; Tags</strong> to draft a structured summary directly from your transcript.
+                          </li>
+                        </>
+                      )}
+                    </ul>
+                  </div>
+
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label htmlFor="meta-title" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                        Title
+                        {i18n.language.startsWith("id") ? "Judul Klip" : "Title"}
                       </label>
                       <input
                         id="meta-title"
@@ -722,7 +773,7 @@ export function ClipWorkspace({
                     </div>
                     <div>
                       <label htmlFor="meta-tags" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                        Tags (comma-separated)
+                        {i18n.language.startsWith("id") ? "Tag (pisahkan koma)" : "Tags (comma-separated)"}
                       </label>
                       <input
                         id="meta-tags"
@@ -737,25 +788,31 @@ export function ClipWorkspace({
 
                   <div>
                     <label htmlFor="meta-notes" className="mb-1 block text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                      Context notes (synced to Markdown &amp; MCP server)
+                      {i18n.language.startsWith("id")
+                        ? "Catatan konteks (tersinkron ke Markdown & MCP server)"
+                        : "Context notes (synced to Markdown & MCP server)"}
                     </label>
                     <textarea
                       id="meta-notes"
                       rows={6}
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Write reproduction steps, technical context, or summary for your AI coding agents."
+                      placeholder={
+                        i18n.language.startsWith("id")
+                          ? "Tulis langkah reproduksi bug, konteks teknis, atau ringkasan untuk AI coding agent Anda."
+                          : "Write reproduction steps, technical context, or summary for your AI coding agents."
+                      }
                       className="field-input w-full px-3 py-2 text-sm"
                     />
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <button
                       type="submit"
                       disabled={busy}
                       className="btn-accent min-h-[36px] px-4 text-xs font-semibold"
                     >
-                      Save Metadata &amp; Notes
+                      {i18n.language.startsWith("id") ? "Simpan Catatan & Tag" : "Save Metadata & Notes"}
                     </button>
                     <button
                       type="button"
@@ -779,6 +836,14 @@ export function ClipWorkspace({
                     >
                       <Sparkles className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} aria-hidden="true" />
                       AI Auto-Fill Notes &amp; Tags
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onCopyAiContext(clip.id)}
+                      className="control-surface flex min-h-[36px] items-center gap-1.5 px-3 text-xs font-medium"
+                    >
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      {i18n.language.startsWith("id") ? "Salin Konteks untuk AI" : "Copy for AI"}
                     </button>
                   </div>
                 </form>

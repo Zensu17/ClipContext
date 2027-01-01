@@ -3,15 +3,15 @@ import {
   buildDemoWaveform,
   createDemoClip,
   DEMO_CLIP_ID,
+  DEMO_VIDEO_PATH,
   filterClipsClient,
-  WEB_DEMO_URL,
 } from "./webPlayground";
 
 describe("webPlayground helpers", () => {
   it("creates a valid demo clip with markers and normalized waveform", () => {
     const demo = createDemoClip();
     expect(demo.id).toBe(DEMO_CLIP_ID);
-    expect(demo.file_path).toBe(WEB_DEMO_URL);
+    expect(demo.file_path).toBe(DEMO_VIDEO_PATH);
     expect(demo.transcript_segments).toHaveLength(6);
     expect(demo.edits?.markers).toHaveLength(2);
 

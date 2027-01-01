@@ -1231,7 +1231,14 @@ export function App() {
           onClose={() => setLibraryModalOpen(false)}
         />
 
-        <FeatureGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+        <FeatureGuideModal
+          open={guideOpen}
+          onClose={() => setGuideOpen(false)}
+          onStartTour={() => {
+            setGuideOpen(false);
+            handleStartTour();
+          }}
+        />
 
         <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 

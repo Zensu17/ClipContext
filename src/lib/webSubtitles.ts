@@ -396,8 +396,24 @@ export function formatAssClient(
       tag = "{\\fad(160,130)}";
     } else if (style.animation === "pop") {
       tag = "{\\fscx82\\fscy82\\t(0,140,\\fscx104\\fscy104)\\t(140,220,\\fscx100\\fscy100)}";
+    } else if (style.animation === "bounce_pop") {
+      tag = "{\\fscx78\\fscy78\\t(0,110,\\fscx108\\fscy108)\\t(110,210,\\fscx100\\fscy100)}";
     } else if (style.animation === "slide_up") {
       tag = `{\\move(${centerX},${anchorY + 26},${centerX},${anchorY},0,180)\\fad(120,100)}`;
+    } else if (style.animation === "glow_pulse") {
+      tag = `{\\blur3\\t(0,180,\\blur0.8)\\1c${secondary}\\t(0,220,\\1c${primary})}`;
+    } else if (style.animation === "typewriter" && words.length > 0) {
+      const typed = words
+        .map((w) => {
+          const offset = Math.max(0, w.start_ms - seg.start_ms);
+          const label = escapeAssText(useUpper ? w.word.toUpperCase() : w.word);
+          return `{\\alpha&HFF&\\t(${offset},${offset + 30},\\alpha&H00&)}${label}`;
+        })
+        .join(" ");
+      lines.push(
+        `Dialogue: 0,${formatAssTime(seg.start_ms)},${formatAssTime(seg.end_ms)},Default,,0,0,0,,${typed}`,
+      );
+      continue;
     }
 
     lines.push(
